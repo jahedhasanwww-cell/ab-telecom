@@ -34,14 +34,16 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - run: |
-          flutter create . --platforms=android
-          rm -f android/settings.gradle.kts android/build.gradle.kts android/app/build.gradle.kts test/widget_test.dart
-          rm -rf android/app/src/main/kotlin/com/abtelecom/ab_telecom_user_app
+          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
+          rm -rf android/app/src/main/kotlin/com/abtelecom/user
+          flutter create --org com.abtelecom . --platforms=android
+          rm -f test/widget_test.dart
+          find android/app/src/main/kotlin -name "MainActivity.kt" -exec sed -i 's/FlutterActivity/FlutterFragmentActivity/g' {} +
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
@@ -61,14 +63,15 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
       - run: |
-          flutter create . --platforms=android
-          rm -f android/settings.gradle.kts android/build.gradle.kts android/app/build.gradle.kts test/widget_test.dart
-          rm -rf android/app/src/main/kotlin/com/abtelecom/ab_telecom_admin_app
+          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
+          rm -rf android/app/src/main/kotlin/com/abtelecom/admin
+          flutter create --org com.abtelecom . --platforms=android
+          rm -f test/widget_test.dart
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
