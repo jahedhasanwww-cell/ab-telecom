@@ -1,21 +1,48 @@
-import { Injectable, OnModuleDestroy, Logger } from '@nestjs/common';
+import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import * as fs from 'fs';
+import * as path from 'path';
 
-const RETRYABLE_PG_CODES = new Set(['40P01', '40001']); // deadlock_detected, serialization_failure
+const RETRYABLE_PG_CODES = new Set(['40P01', '40001']);
 
 @Injectable()
-export class DatabaseService implements OnModuleDestroy {
+export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly pool: Pool;
   private readonly logger = new Logger(DatabaseService.name);
 
   constructor(private readonly config: ConfigService) {
+    const connectionString = this.config.get<string>('DATABASE_URL') || '';
+    const useSsl =
+      connectionString.includes('.render.com') ||
+      connectionString.includes('sslmode=require') ||
+      this.config.get<string>('DATABASE_SSL') === 'true';
+
     this.pool = new Pool({
-      connectionString: this.config.get<string>('DATABASE_URL'),
-      max: 20,
+      connectionString,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+      max: 15,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: 10000,
     });
+  }
+
+  async onModuleInit() {
+    try {
+      const sqlDir = path.join(process.cwd(), 'sql');
+      const schemaFile = path.join(sqlDir, 'schema.sql');
+      if (fs.existsSync(schemaFile)) {
+        await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
+        this.logger.log('Database schema initialized.');
+      }
+      const seedFile = path.join(sqlDir, 'seed_demo.sql');
+      if (fs.existsSync(seedFile)) {
+        await this.pool.query(fs.readFileSync(seedFile, 'utf8'));
+        this.logger.log('Demo seed verified.');
+      }
+    } catch (err) {
+      this.logger.error('Database auto-init failed', err as any);
+    }
   }
 
   async query<T extends QueryResultRow = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
@@ -27,10 +54,6 @@ export class DatabaseService implements OnModuleDestroy {
     return res.rows[0]?.ok === 1;
   }
 
-  /**
-   * Step 10: Runs a transactional callback with SERIALIZABLE / READ COMMITTED safety
-   * and automatic retry (up to 5 attempts) on deadlock (40P01) or serialization failure (40001).
-   */
   async withTransaction<T>(
     callback: (client: PoolClient) => Promise<T>,
     maxRetries = 5,
@@ -48,9 +71,6 @@ export class DatabaseService implements OnModuleDestroy {
         await client.query('ROLLBACK').catch(() => undefined);
         if (RETRYABLE_PG_CODES.has(err?.code) && attempt < maxRetries) {
           const backoffMs = 40 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 30);
-          this.logger.warn(
-            `Retryable PostgreSQL error (${err.code}). Retrying attempt ${attempt + 1}/${maxRetries} after ${backoffMs}ms`,
-          );
           await new Promise((resolve) => setTimeout(resolve, backoffMs));
           continue;
         }
@@ -61,9 +81,6 @@ export class DatabaseService implements OnModuleDestroy {
     }
   }
 
-  /**
-   * Step 10: Deadlock prevention — always lock accounts in deterministic sorted UUID order.
-   */
   async lockAccountsInOrder(client: PoolClient, accountIds: string[]): Promise<void> {
     const uniqueSorted = Array.from(new Set(accountIds.filter(Boolean))).sort();
     if (uniqueSorted.length === 0) return;
