@@ -45,7 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _sandboxTopup() async {
     try {
-      await widget.api.topupSandbox(amountMinor: 500_000); // ৳5,000.00
+      await widget.api.topupSandbox(amountMinor: 500000); // ৳5,000.00
       await widget.onBalanceChanged();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
