@@ -1,0 +1,75 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: abtelecom_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-abtelecom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-abtelecom_secure_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-ab_telecom_ledger}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./backend/sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./backend/sql/seed_demo.sql:/docker-entrypoint-initdb.d/02-seed_demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-abtelecom} -d ${POSTGRES_DB:-ab_telecom_ledger}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: abtelecom_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-abtelecom}:${POSTGRES_PASSWORD:-abtelecom_secure_pass}@postgres:5432/${POSTGRES_DB:-ab_telecom_ledger}
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/v1/health/liveness"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  admin_web:
+    build:
+      context: ./admin_app
+      dockerfile: Dockerfile
+      args:
+        API_BASE_URL: ${ADMIN_API_BASE_URL:-http://localhost:3000/api/v1}
+    container_name: abtelecom_admin_web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: abtelecom_nginx
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - admin_web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Mount SSL certificates in production:
+      # - /etc/letsencrypt:/etc/letsencrypt:ro
+
+volumes:
+  pg_data:

@@ -1,0 +1,28 @@
+name: ab_telecom_admin_app
+description: AB Telecom Bilingual Fintech Admin Portal (Dashboard, Approval DataTable, Audit Logs)
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  easy_localization: ^3.0.7
+  google_fonts: ^6.2.1
+  dio: ^5.5.0+1
+  flutter_secure_storage: ^9.2.2
+  intl: ^0.19.0
+  socket_io_client: ^2.0.3+1
+  uuid: ^4.4.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/translations/
