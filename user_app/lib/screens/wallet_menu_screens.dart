@@ -1,0 +1,564 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../core/api_service.dart';
+import '../core/app_state.dart';
+
+class AddBalanceScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  final VoidCallback onSuccessRefresh;
+  const AddBalanceScreen({super.key, required this.api, required this.state, required this.onSuccessRefresh});
+
+  @override
+  State<AddBalanceScreen> createState() => _AddBalanceScreenState();
+}
+
+class _AddBalanceScreenState extends State<AddBalanceScreen> {
+  String _gateway = 'bKash';
+  final _senderCtrl = TextEditingController();
+  final _amountCtrl = TextEditingController();
+  final _trxCtrl = TextEditingController();
+  bool _loading = false;
+
+  Future<void> _submit() async {
+    final amt = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    if (amt < 10 || _trxCtrl.text.trim().isEmpty || _senderCtrl.text.trim().length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সব তথ্য সঠিকভাবে পূরণ করুন', 'Fill all fields properly'))));
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final res = await widget.api.submitAddBalance(gateway: _gateway, senderNumber: _senderCtrl.text.trim(), amountMinor: (amt * 100).round(), trxId: _trxCtrl.text.trim());
+      widget.onSuccessRefresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res['message']?.toString() ?? 'Submitted'), backgroundColor: AppColors.emerald));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final gw = widget.state.gateways;
+    final adminNum = gw[_gateway]?.toString() ?? '01700000000 (Personal)';
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.state.t('ব্যালেন্স যোগ করুন', 'Add Balance')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Row(
+            children: ['bKash', 'Nagad'].map((g) {
+              final sel = _gateway == g;
+              final col = g == 'bKash' ? AppColors.bkashPink : AppColors.nagadOrange;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: ChoiceChip(
+                    selected: sel,
+                    selectedColor: col,
+                    label: SizedBox(width: double.infinity, child: Text(g, textAlign: TextAlign.center, style: TextStyle(color: sel ? Colors.white : col, fontWeight: FontWeight.w800))),
+                    onSelected: (_) => setState(() => _gateway = g),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(gradient: const LinearGradient(colors: [AppColors.deepNavy, AppColors.primaryBlue]), borderRadius: BorderRadius.circular(16)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$_gateway ${widget.state.t("পেমেন্ট নম্বর", "Payment Number")}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(child: Text(adminNum, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800))),
+                    IconButton(icon: const Icon(Icons.copy_rounded, color: Colors.white), onPressed: () { Clipboard.setData(ClipboardData(text: adminNum.split(' ').first)); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('নম্বর কপি হয়েছে', 'Number copied')))); }),
+                  ],
+                ),
+                Text(gw['note']?.toString() ?? 'টাকা পাঠিয়ে TrxID সাবমিট করুন।', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          TextField(controller: _senderCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('যে নম্বর থেকে পাঠিয়েছেন', 'Sender Number'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 12),
+          TextField(controller: _amountCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('পরিমাণ (৳)', 'Amount (৳)'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 12),
+          TextField(controller: _trxCtrl, decoration: InputDecoration(labelText: 'TrxID', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 50,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              onPressed: _loading ? null : _submit,
+              child: _loading ? const CircularProgressIndicator(color: Colors.white) : Text(widget.state.t('রিকোয়েস্ট সাবমিট করুন', 'Submit Add Balance'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class TransferScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  final VoidCallback onSuccessRefresh;
+  const TransferScreen({super.key, required this.api, required this.state, required this.onSuccessRefresh});
+
+  @override
+  State<TransferScreen> createState() => _TransferScreenState();
+}
+
+class _TransferScreenState extends State<TransferScreen> {
+  final _phoneCtrl = TextEditingController();
+  final _amountCtrl = TextEditingController();
+  final _pinCtrl = TextEditingController();
+  bool _loading = false;
+
+  Future<void> _submit() async {
+    final amt = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    setState(() => _loading = true);
+    try {
+      final res = await widget.api.transferBalance(recipientPhone: _phoneCtrl.text.trim(), amountMinor: (amt * 100).round(), pin: _pinCtrl.text.trim());
+      widget.onSuccessRefresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res['message']?.toString() ?? 'Done'), backgroundColor: AppColors.emerald));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.state.t('ব্যালেন্স ট্রান্সফার', 'Balance Transfer')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('প্রাপকের মোবাইল নম্বর', 'Recipient Mobile Number'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 12),
+          TextField(controller: _amountCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('পরিমাণ (৳)', 'Amount (৳)'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 12),
+          TextField(controller: _pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('আপনার PIN', 'Your PIN'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 50,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              icon: const Icon(Icons.send_rounded),
+              label: _loading ? const CircularProgressIndicator(color: Colors.white) : Text(widget.state.t('ট্রান্সফার করুন', 'Transfer Now'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              onPressed: _loading ? null : _submit,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class WithdrawalScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  final VoidCallback onSuccessRefresh;
+  const WithdrawalScreen({super.key, required this.api, required this.state, required this.onSuccessRefresh});
+
+  @override
+  State<WithdrawalScreen> createState() => _WithdrawalScreenState();
+}
+
+class _WithdrawalScreenState extends State<WithdrawalScreen> {
+  final _coinsCtrl = TextEditingController();
+  final _accCtrl = TextEditingController();
+  final _pinCtrl = TextEditingController();
+  String _method = 'Main Balance';
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _accCtrl.text = widget.state.user['phone']?.toString() ?? '';
+  }
+
+  Future<void> _submit() async {
+    setState(() => _loading = true);
+    try {
+      final res = await widget.api.withdrawCommission(coins: int.tryParse(_coinsCtrl.text.trim()) ?? 0, method: _method, accountNumber: _accCtrl.text.trim(), pin: _pinCtrl.text.trim());
+      widget.onSuccessRefresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res['message']?.toString() ?? 'Sent'), backgroundColor: AppColors.emerald));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final coins = widget.state.user['coinBalance'] ?? 0;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.state.t('কয়েন উইথড্র', 'Commission Withdrawal')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: Colors.amber.withAlpha(35), borderRadius: BorderRadius.circular(14)),
+            child: Row(children: [const Icon(Icons.monetization_on_rounded, color: Colors.amber, size: 36), const SizedBox(width: 12), Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(widget.state.t('আপনার মোট কয়েন', 'Available Coins'), style: const TextStyle(fontSize: 12.5)), Text('$coins Coins (= ৳$coins)', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))])]),
+          ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            value: _method,
+            decoration: InputDecoration(labelText: widget.state.t('উইথড্র মাধ্যম', 'Method'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+            items: ['Main Balance', 'bKash', 'Nagad'].map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+            onChanged: (v) => setState(() => _method = v ?? 'Main Balance'),
+          ),
+          const SizedBox(height: 12),
+          TextField(controller: _coinsCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('কয়েন পরিমাণ (সর্বনিম্ন ৫০)', 'Coins (min 50)'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 12),
+          TextField(controller: _accCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('অ্যাকাউন্ট নম্বর', 'Account Number'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 12),
+          TextField(controller: _pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('PIN কোড', 'PIN Code'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          const SizedBox(height: 18),
+          SizedBox(
+            height: 50,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              onPressed: _loading ? null : _submit,
+              child: _loading ? const CircularProgressIndicator(color: Colors.white) : Text(widget.state.t('উইথড্র রিকোয়েস্ট পাঠান', 'Submit Withdrawal'), style: const TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class MembershipScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  final VoidCallback onSuccessRefresh;
+  const MembershipScreen({super.key, required this.api, required this.state, required this.onSuccessRefresh});
+
+  @override
+  State<MembershipScreen> createState() => _MembershipScreenState();
+}
+
+class _MembershipScreenState extends State<MembershipScreen> {
+  void _upgrade(String code, String title) {
+    final pinCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${widget.state.t("আপগ্রেড করুন", "Upgrade to")} $title'),
+        content: TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('আপনার PIN দিন', 'Enter PIN'), border: const OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(widget.state.t('বাতিল', 'Cancel'))),
+          ElevatedButton(
+            onPressed: () async {
+              try {
+                final msg = await widget.api.upgradeMembership(code, pinCtrl.text.trim());
+                widget.onSuccessRefresh();
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AppColors.emerald));
+              } catch (e) {
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+              }
+            },
+            child: Text(widget.state.t('নিশ্চিত করুন', 'Confirm')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = (widget.state.user['membershipLevel']?.toString() ?? 'PREMIUM').toUpperCase();
+    final plans = widget.state.memberships.isNotEmpty
+        ? widget.state.memberships
+        : [
+            {'code': 'PREMIUM', 'title': 'Premium', 'price_minor': 0, 'recharge_commission_pct': 2.5, 'benefits_json': ['২.৫% রিচার্জ কমিশন', 'দ্রুত বিকাশ/নগদ']},
+            {'code': 'PRO', 'title': 'Pro', 'price_minor': 50000, 'recharge_commission_pct': 3.5, 'benefits_json': ['৩.৫% সর্বোচ্চ কমিশন', 'প্রতি অফারে অতিরিক্ত ছাড়']},
+          ];
+
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.state.t('মেম্বারশিপ প্ল্যান', 'Membership')), backgroundColor: AppColors.deepNavy, foregroundColor: Colors.white),
+      body: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: plans.length,
+        itemBuilder: (_, i) {
+          final p = plans[i];
+          final code = p['code']?.toString().toUpperCase() ?? 'PREMIUM';
+          final isPro = code == 'PRO';
+          final isCurrent = current == code;
+          final benefits = (p['benefits_json'] is List) ? List<dynamic>.from(p['benefits_json']) : [];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: isPro ? [const Color(0xFF1A1046), const Color(0xFF4A25AA)] : [const Color(0xFF0E49B5), const Color(0xFF0EA66C)]),
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [BoxShadow(color: Colors.black.withAlpha(45), blurRadius: 14, offset: const Offset(0, 6))],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white.withAlpha(35), shape: BoxShape.circle), child: Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: Colors.amberAccent, size: 32)),
+                    const SizedBox(width: 14),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(p['title']?.toString() ?? code, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)), Text('Commission: ${p['recharge_commission_pct']}%', style: const TextStyle(color: Colors.white70, fontSize: 13))])),
+                    Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), decoration: BoxDecoration(color: Colors.white.withAlpha(40), borderRadius: BorderRadius.circular(20)), child: Text((p['price_minor'] ?? 0) == 0 ? 'Free' : widget.state.formatBdt(p['price_minor']), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                ...benefits.map((b) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [const Icon(Icons.check_circle_rounded, color: Colors.amberAccent, size: 18), const SizedBox(width: 8), Expanded(child: Text(b.toString(), style: const TextStyle(color: Colors.white, fontSize: 13.5)))]))),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: isCurrent ? Colors.white24 : Colors.amberAccent, foregroundColor: isCurrent ? Colors.white : Colors.black87, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                    onPressed: isCurrent ? null : () => _upgrade(code, p['title']?.toString() ?? code),
+                    child: Text(isCurrent ? widget.state.t('বর্তমান মেম্বারশিপ', 'Current Active Plan') : widget.state.t('আপগ্রেড করুন', 'Upgrade Now'), style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class HistoryScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  final bool shopOnly;
+  const HistoryScreen({super.key, required this.api, required this.state, this.shopOnly = false});
+
+  @override
+  State<HistoryScreen> createState() => _HistoryScreenState();
+}
+
+class _HistoryScreenState extends State<HistoryScreen> {
+  List<dynamic> _items = [];
+  bool _loading = true;
+  String _filter = 'ALL';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _items = widget.shopOnly ? await widget.api.getShopHistory() : await widget.api.getFullHistory(type: _filter);
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.shopOnly ? widget.state.t('মাই শপ হিস্টরি', 'My Shop History') : widget.state.t('লেনদেন হিস্টরি', 'Transaction History')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: Column(
+        children: [
+          if (!widget.shopOnly)
+            SizedBox(
+              height: 48,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                children: ['ALL', 'RECHARGE', 'MBANKING', 'OFFER', 'ADD_BALANCE', 'SHOP'].map((f) {
+                  return Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(selected: _filter == f, label: Text(f), onSelected: (_) { setState(() => _filter = f); _load(); }));
+                }).toList(),
+              ),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _items.isEmpty
+                    ? Center(child: Text(widget.state.t('কোনো লেনদেন পাওয়া যায়নি', 'No transactions found')))
+                    : RefreshIndicator(onRefresh: _load, child: ListView.builder(padding: const EdgeInsets.all(14), itemCount: _items.length, itemBuilder: (_, i) => HistoryTileCard(item: _items[i], state: widget.state))),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class HistoryTileCard extends StatelessWidget {
+  final Map<String, dynamic> item;
+  final AppState state;
+  const HistoryTileCard({super.key, required this.item, required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final status = (item['status']?.toString() ?? 'PENDING').toUpperCase();
+    final Color statusColor = status == 'COMPLETE' ? AppColors.emerald : status == 'CANCEL' ? Colors.redAccent : Colors.orange;
+    final statusLabel = status == 'COMPLETE' ? 'Complete' : status == 'CANCEL' ? 'Cancel' : 'Pending';
+    final type = item['order_type']?.toString() ?? '';
+    final provider = item['provider']?.toString() ?? type;
+    final phone = item['target_phone']?.toString() ?? '';
+    final note = item['trnx_note']?.toString() ?? '';
+    final isIn = type == 'ADD_BALANCE' || type == 'ADMIN_RECEIVE' || type == 'TRANSFER_IN';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(15), border: Border.all(color: Colors.grey.withAlpha(40)), boxShadow: [BoxShadow(color: Colors.black.withAlpha(10), blurRadius: 8, offset: const Offset(0, 3))]),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(radius: 22, backgroundColor: statusColor.withAlpha(26), child: Text(provider.isNotEmpty ? provider.substring(0, 1).toUpperCase() : 'A', style: TextStyle(color: statusColor, fontWeight: FontWeight.w900, fontSize: 17))),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(phone.isNotEmpty ? phone : provider, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)), Text(isIn ? 'Received: ${state.formatBdt(item['amount_minor'])}' : state.formatBdt(item['cost_minor'] ?? item['amount_minor']), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: isIn ? AppColors.emerald : null))]),
+                const SizedBox(height: 5),
+                Row(children: [Text('$provider • $type', style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600)), const SizedBox(width: 8), Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: statusColor, borderRadius: BorderRadius.circular(6)), child: Text(statusLabel, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)))]),
+                if (note.isNotEmpty) ...[const SizedBox(height: 5), Text('Trnx: $note', style: TextStyle(fontSize: 12, color: status == 'CANCEL' ? Colors.red : Colors.grey.shade700))],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ChangePinScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  const ChangePinScreen({super.key, required this.api, required this.state});
+
+  @override
+  State<ChangePinScreen> createState() => _ChangePinScreenState();
+}
+
+class _ChangePinScreenState extends State<ChangePinScreen> {
+  final _oldCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  bool _loading = false;
+
+  Future<void> _save() async {
+    setState(() => _loading = true);
+    try {
+      final msg = await widget.api.changePin(_oldCtrl.text.trim(), _newCtrl.text.trim());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AppColors.emerald));
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.state.t('PIN পরিবর্তন করুন', 'Change Pin')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(controller: _oldCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('বর্তমান PIN', 'Current PIN'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+            const SizedBox(height: 12),
+            TextField(controller: _newCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('নতুন PIN (৪-৬ ডিজিট)', 'New PIN (4-6 digits)'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+            const SizedBox(height: 18),
+            SizedBox(height: 48, child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white), onPressed: _loading ? null : _save, child: _loading ? const CircularProgressIndicator(color: Colors.white) : Text(widget.state.t('সেভ করুন', 'Update PIN')))),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class DevicesScreen extends StatefulWidget {
+  final ApiService api;
+  final AppState state;
+  const DevicesScreen({super.key, required this.api, required this.state});
+
+  @override
+  State<DevicesScreen> createState() => _DevicesScreenState();
+}
+
+class _DevicesScreenState extends State<DevicesScreen> {
+  List<dynamic> _devices = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      _devices = await widget.api.getDevices();
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.state.t('আমার ডিভাইস', 'My Device')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView.builder(
+              padding: const EdgeInsets.all(14),
+              itemCount: _devices.length,
+              itemBuilder: (_, i) {
+                final d = _devices[i];
+                return Card(child: ListTile(leading: const Icon(Icons.smartphone_rounded, color: AppColors.primaryBlue), title: Text(d['device_name']?.toString() ?? 'Device'), subtitle: Text('ID: ${d['device_id']}\nIP: ${d['last_ip']}')));
+              },
+            ),
+    );
+  }
+}
+
+class NotificationsScreen extends StatelessWidget {
+  final AppState state;
+  const NotificationsScreen({super.key, required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(state.t('নোটিফিকেশন ও নোটিশ', 'Notifications')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      body: state.notices.isEmpty
+          ? Center(child: Text(state.t('কোনো নোটিশ নেই', 'No notices yet')))
+          : ListView.builder(
+              padding: const EdgeInsets.all(14),
+              itemCount: state.notices.length,
+              itemBuilder: (_, i) {
+                final n = state.notices[i];
+                return Card(margin: const EdgeInsets.only(bottom: 12), child: ListTile(leading: const CircleAvatar(backgroundColor: AppColors.primaryBlue, child: Icon(Icons.notifications_active, color: Colors.white)), title: Text(n['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Padding(padding: const EdgeInsets.only(top: 6), child: Text(n['body']?.toString() ?? ''))));
+              },
+            ),
+    );
+  }
+}

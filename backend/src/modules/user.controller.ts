@@ -1,0 +1,526 @@
+import { Body, Controller, Get, Post, Query, Req, UseGuards, BadRequestException } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
+import { DatabaseService } from '../common/database.service';
+import { LedgerService } from '../common/ledger.service';
+import { NotificationService } from '../common/notification.service';
+import { JwtAuthGuard } from '../common/auth.guard';
+
+@Controller()
+export class UserController {
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly ledger: LedgerService,
+    private readonly notifier: NotificationService,
+  ) {}
+
+  private async verifyPin(userId: string, pin: string) {
+    const res = await this.db.query(`SELECT pin_hash FROM users WHERE id = $1`, [userId]);
+    if (res.rowCount === 0) throw new BadRequestException('User not found');
+    const ok = await bcrypt.compare(String(pin || ''), res.rows[0].pin_hash);
+    if (!ok) throw new BadRequestException('ভুল PIN কোড! সঠিক PIN দিন।');
+  }
+
+  @Get('config/public')
+  async publicConfig() {
+    const [settingsRes, servicesRes, plansRes] = await Promise.all([
+      this.db.query(`SELECT setting_key, value_json FROM app_settings WHERE setting_key IN ('helpline','gateways')`),
+      this.db.query(`SELECT code, title, icon_key, sort_order, is_active, is_custom_slot, config_json FROM app_services ORDER BY sort_order ASC`),
+      this.db.query(`SELECT * FROM membership_plans ORDER BY price_minor ASC`),
+    ]);
+    const settings: Record<string, any> = {};
+    for (const row of settingsRes.rows) settings[row.setting_key] = row.value_json;
+    return {
+      helpline: settings.helpline || {},
+      gateways: settings.gateways || {},
+      services: servicesRes.rows,
+      memberships: plansRes.rows,
+    };
+  }
+
+  @Get('notices')
+  async getNotices() {
+    const res = await this.db.query(
+      `SELECT id, title, body, created_at FROM notices WHERE is_active = TRUE ORDER BY sort_order ASC, created_at DESC`,
+    );
+    return { notices: res.rows };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('wallet/summary')
+  async walletSummary(@Req() req: any) {
+    const userRes = await this.db.query(
+      `SELECT u.id, u.full_name, u.phone, u.membership_level, u.coin_balance, u.device_lock, u.two_step,
+              COALESCE(a.balance_minor, 0)::bigint AS balance_minor,
+              COALESCE(mp.recharge_commission_pct, 2.5)::float AS recharge_commission_pct,
+              COALESCE(mp.mbanking_charge_pct, 0)::float AS mbanking_charge_pct,
+              COALESCE(mp.offer_extra_discount_minor, 0)::bigint AS offer_extra_discount_minor
+       FROM users u
+       LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'
+       LEFT JOIN membership_plans mp ON mp.code = u.membership_level
+       WHERE u.id = $1`,
+      [req.user.sub],
+    );
+    const u = userRes.rows[0];
+    const recentOrders = await this.db.query(
+      `SELECT id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, created_at
+       FROM service_orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 15`,
+      [req.user.sub],
+    );
+    const recentAdds = await this.db.query(
+      `SELECT id, 'ADD_BALANCE' AS order_type, gateway AS provider, sender_number AS target_phone,
+              amount_minor, 0 AS commission_minor, amount_minor AS cost_minor, 0 AS coin_reward,
+              status, COALESCE(NULLIF(admin_note,''), 'TrxID: ' || trx_id) AS trnx_note, created_at
+       FROM add_balance_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 10`,
+      [req.user.sub],
+    );
+
+    const combined = [...recentOrders.rows, ...recentAdds.rows]
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .slice(0, 15);
+
+    return {
+      user: {
+        id: u.id,
+        fullName: u.full_name,
+        phone: u.phone,
+        membershipLevel: u.membership_level,
+        coinBalance: Number(u.coin_balance || 0),
+        balanceMinor: Number(u.balance_minor || 0),
+        deviceLock: u.device_lock,
+        twoStep: u.two_step,
+        rechargeCommissionPct: Number(u.recharge_commission_pct || 2.5),
+        mbankingChargePct: Number(u.mbanking_charge_pct || 0),
+        offerExtraDiscountMinor: Number(u.offer_extra_discount_minor || 0),
+      },
+      recentHistory: combined,
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('wallet/add-balance')
+  async requestAddBalance(@Req() req: any, @Body() body: any) {
+    const gateway = String(body.gateway || 'bKash').trim();
+    const senderNumber = String(body.senderNumber || '').trim();
+    const trxId = String(body.trxId || '').trim();
+    const amountMinor = Math.round(Number(body.amountMinor || 0));
+    if (!senderNumber || !trxId || amountMinor < 1000) {
+      throw new BadRequestException('সঠিক নম্বর, TrxID এবং ন্যূনতম ৳১০ দিন');
+    }
+    const ins = await this.db.query(
+      `INSERT INTO add_balance_requests (user_id, gateway, sender_number, amount_minor, trx_id)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [req.user.sub, gateway, senderNumber, amountMinor, trxId],
+    );
+    await this.notifier.notifyAdminsNewRequest({
+      type: 'ADD_BALANCE',
+      title: 'নতুন Add Balance রিকোয়েস্ট',
+      provider: gateway,
+      targetPhone: senderNumber,
+      amountMinor,
+      userPhone: req.user.phone,
+      note: `TrxID: ${trxId}`,
+    });
+    return { request: ins.rows[0], message: 'ব্যালেন্স যোগের রিকোয়েস্ট পাঠানো হয়েছে! অ্যাডমিন যাচাই করে যুক্ত করবেন।' };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('wallet/transfer')
+  async transferBalance(@Req() req: any, @Body() body: any) {
+    const recipientPhone = String(body.recipientPhone || '').trim();
+    const amountMinor = Math.round(Number(body.amountMinor || 0));
+    await this.verifyPin(req.user.sub, body.pin);
+    if (!recipientPhone || amountMinor < 1000) {
+      throw new BadRequestException('সঠিক প্রাপকের মোবাইল নম্বর এবং কমপক্ষে ৳১০ দিন');
+    }
+
+    const recRes = await this.db.query(`SELECT id, full_name, phone FROM users WHERE phone = $1 LIMIT 1`, [recipientPhone]);
+    if (recRes.rowCount === 0) throw new BadRequestException('এই মোবাইল নম্বরে কোনো AB Telecom অ্যাকাউন্ট পাওয়া যায়নি');
+    const recipient = recRes.rows[0];
+    if (recipient.id === req.user.sub) throw new BadRequestException('নিজের অ্যাকাউন্টে ট্রান্সফার করা যাবে না');
+
+    const result = await this.db.withTransaction(async (client) => {
+      const senderWallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
+      const receiverWallet = await this.ledger.getOrCreateUserWallet(client, recipient.id);
+      const txId = await this.ledger.postDoubleEntry(client, {
+        debitAccountId: senderWallet.id,
+        creditAccountId: receiverWallet.id,
+        amountMinor,
+        txType: 'P2P_TRANSFER',
+        description: `Transfer to ${recipient.phone}`,
+        requireSufficientDebitBalance: true,
+      });
+
+      const order = await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note, ledger_tx_id)
+         VALUES ($1, 'TRANSFER_OUT', 'AB Transfer', $2, $3, $3, 'COMPLETE', $4, $5) RETURNING *`,
+        [req.user.sub, recipient.phone, amountMinor, `Sent to ${recipient.full_name}`, txId],
+      );
+      await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note, ledger_tx_id)
+         VALUES ($1, 'TRANSFER_IN', 'AB Transfer', $2, $3, $3, 'COMPLETE', $4, $5)`,
+        [recipient.id, req.user.phone || '', amountMinor, `Received from ${req.user.phone}`, txId],
+      );
+      return order.rows[0];
+    });
+    return { order: result, message: 'ব্যালেন্স সফলভাবে ট্রান্সফার হয়েছে!' };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('wallet/withdraw-commission')
+  async withdrawCommission(@Req() req: any, @Body() body: any) {
+    const coins = Math.round(Number(body.coins || 0));
+    const method = String(body.method || 'Main Balance');
+    const accountNumber = String(body.accountNumber || req.user.phone || '');
+    await this.verifyPin(req.user.sub, body.pin);
+    if (coins < 50) throw new BadRequestException('সর্বনিম্ন ৫০ কয়েন উইথড্র করা যাবে');
+
+    const order = await this.db.withTransaction(async (client) => {
+      const u = await client.query(`SELECT coin_balance FROM users WHERE id = $1 FOR UPDATE`, [req.user.sub]);
+      if (Number(u.rows[0].coin_balance) < coins) throw new BadRequestException('পর্যাপ্ত কয়েন নেই');
+      await client.query(`UPDATE users SET coin_balance = coin_balance - $1 WHERE id = $2`, [coins, req.user.sub]);
+      const amountMinor = coins * 100;
+      const ins = await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note)
+         VALUES ($1, 'WITHDRAWAL', $2, $3, $4, 0, 'PENDING', $5) RETURNING *`,
+        [req.user.sub, method, accountNumber, amountMinor, `Coins: ${coins}`],
+      );
+      return ins.rows[0];
+    });
+    await this.notifier.notifyAdminsNewRequest({
+      type: 'WITHDRAWAL',
+      title: 'নতুন Withdrawal রিকোয়েস্ট',
+      provider: method,
+      targetPhone: accountNumber,
+      amountMinor: coins * 100,
+      userPhone: req.user.phone,
+      note: `${coins} Coins`,
+    });
+    return { order, message: 'উইথড্র রিকোয়েস্ট পাঠানো হয়েছে!' };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('orders/recharge')
+  async submitRecharge(@Req() req: any, @Body() body: any) {
+    const operator = String(body.operator || 'Robi').trim();
+    const targetPhone = String(body.targetPhone || '').trim();
+    const amountMinor = Math.round(Number(body.amountMinor || 0));
+    await this.verifyPin(req.user.sub, body.pin);
+    if (targetPhone.length < 10 || amountMinor < 1000) {
+      throw new BadRequestException('সঠিক মোবাইল নম্বর এবং কমপক্ষে ৳১০ দিন');
+    }
+
+    const order = await this.db.withTransaction(async (client) => {
+      const planRes = await client.query(
+        `SELECT COALESCE(mp.recharge_commission_pct, 2.5)::float AS pct
+         FROM users u LEFT JOIN membership_plans mp ON mp.code = u.membership_level WHERE u.id = $1`,
+        [req.user.sub],
+      );
+      const pct = Number(planRes.rows[0]?.pct || 2.5);
+      const commissionMinor = Math.round((amountMinor * pct) / 100);
+      const costMinor = Math.max(100, amountMinor - commissionMinor);
+
+      const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
+      const escrowId = await this.ledger.getSystemAccountId(client, 'SYS_ESCROW');
+      const txId = await this.ledger.postDoubleEntry(client, {
+        debitAccountId: wallet.id,
+        creditAccountId: escrowId,
+        amountMinor: costMinor,
+        txType: 'MOBILE_RECHARGE',
+        description: `Recharge ${operator} ${targetPhone}`,
+        requireSufficientDebitBalance: true,
+      });
+
+      const ins = await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, ledger_tx_id)
+         VALUES ($1, 'RECHARGE', $2, $3, $4, $5, $6, 0, 'PENDING', 'Waiting for approval', $7) RETURNING *`,
+        [req.user.sub, operator, targetPhone, amountMinor, commissionMinor, costMinor, txId],
+      );
+      return ins.rows[0];
+    });
+    await this.notifier.notifyAdminsNewRequest({
+      type: 'RECHARGE',
+      title: 'নতুন মোবাইল রিচার্জ',
+      provider: operator,
+      targetPhone,
+      amountMinor,
+      userPhone: req.user.phone,
+    });
+    return { order };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('orders/mbanking')
+  async submitMbanking(@Req() req: any, @Body() body: any) {
+    const provider = String(body.provider || 'bKash').trim();
+    if (!['bKash', 'Nagad'].includes(provider)) {
+      throw new BadRequestException('শুধুমাত্র bKash বা Nagad সিলেক্ট করুন');
+    }
+    const targetPhone = String(body.targetPhone || '').trim();
+    const amountMinor = Math.round(Number(body.amountMinor || 0));
+    const transferMode = String(body.transferMode || 'Send Money').trim();
+    await this.verifyPin(req.user.sub, body.pin);
+    if (targetPhone.length < 10 || amountMinor < 5000) {
+      throw new BadRequestException('সঠিক নম্বর এবং কমপক্ষে ৳৫০ দিন');
+    }
+
+    const order = await this.db.withTransaction(async (client) => {
+      const srvRes = await client.query(`SELECT config_json FROM app_services WHERE code = 'mbanking' LIMIT 1`);
+      const chCfg = srvRes.rows[0]?.config_json?.channels?.[provider] || { active: true, commissionPct: 0, chargePct: 0 };
+      if (chCfg.active === false) throw new BadRequestException(`${provider} সার্ভিসটি বর্তমানে বন্ধ আছে`);
+
+      const chargePct = Number(chCfg.chargePct || 0);
+      const commissionPct = Number(chCfg.commissionPct || 0);
+      const commissionMinor = Math.round((amountMinor * commissionPct) / 100);
+      const chargeMinor = Math.round((amountMinor * chargePct) / 100);
+      const costMinor = Math.max(100, amountMinor + chargeMinor - commissionMinor);
+
+      const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
+      const escrowId = await this.ledger.getSystemAccountId(client, 'SYS_ESCROW');
+      const txId = await this.ledger.postDoubleEntry(client, {
+        debitAccountId: wallet.id,
+        creditAccountId: escrowId,
+        amountMinor: costMinor,
+        txType: 'MBANKING_TRANSFER',
+        description: `${provider} (${transferMode}) to ${targetPhone}`,
+        requireSufficientDebitBalance: true,
+      });
+
+      const ins = await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, status, trnx_note, meta_json, ledger_tx_id)
+         VALUES ($1, 'MBANKING', $2, $3, $4, $5, $6, 'PENDING', $7, $8::jsonb, $9) RETURNING *`,
+        [req.user.sub, provider, targetPhone, amountMinor, commissionMinor, costMinor, `${provider} • ${transferMode}`, JSON.stringify({ transferMode }), txId],
+      );
+      return ins.rows[0];
+    });
+    await this.notifier.notifyAdminsNewRequest({
+      type: 'MBANKING',
+      title: `নতুন ${provider} রিকোয়েস্ট`,
+      provider: `${provider} (${transferMode})`,
+      targetPhone,
+      amountMinor,
+      userPhone: req.user.phone,
+    });
+    return { order };
+  }
+
+  @Get('offers/operators')
+  async listOperators() {
+    const res = await this.db.query(
+      `SELECT o.*, (SELECT COUNT(*)::int FROM offers f WHERE f.operator_id = o.id AND f.is_active = TRUE) AS offer_count
+       FROM operators o WHERE o.is_active = TRUE ORDER BY o.sort_order ASC, o.name ASC`,
+    );
+    return { operators: res.rows };
+  }
+
+  @Get('offers')
+  async listOffers(@Query('operatorId') operatorId?: string, @Query('type') type?: string, @Query('search') search?: string) {
+    const conds = ['f.is_active = TRUE', 'o.is_active = TRUE'];
+    const params: any[] = [];
+    if (operatorId) {
+      params.push(operatorId);
+      conds.push(`f.operator_id = $${params.length}`);
+    }
+    if (type && type !== 'All') {
+      params.push(type);
+      conds.push(`LOWER(f.offer_type) = LOWER($${params.length})`);
+    }
+    if (search) {
+      params.push(`%${search.trim()}%`);
+      conds.push(`LOWER(f.name) LIKE LOWER($${params.length})`);
+    }
+    const res = await this.db.query(
+      `SELECT f.*, o.name AS operator_name, o.code AS operator_code, o.logo_url AS operator_logo, o.brand_color AS operator_color
+       FROM offers f JOIN operators o ON o.id = f.operator_id
+       WHERE ${conds.join(' AND ')}
+       ORDER BY f.is_top DESC, f.created_at DESC`,
+      params,
+    );
+    return { offers: res.rows };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('orders/offer')
+  async buyOffer(@Req() req: any, @Body() body: any) {
+    const offerId = String(body.offerId || '').trim();
+    const targetPhone = String(body.targetPhone || '').trim();
+    await this.verifyPin(req.user.sub, body.pin);
+    if (!offerId || targetPhone.length < 10) throw new BadRequestException('সঠিক অফার ও মোবাইল নম্বর দিন');
+
+    const order = await this.db.withTransaction(async (client) => {
+      const fRes = await client.query(
+        `SELECT f.*, o.name AS operator_name FROM offers f JOIN operators o ON o.id = f.operator_id WHERE f.id = $1 AND f.is_active = TRUE`,
+        [offerId],
+      );
+      if (fRes.rowCount === 0) throw new BadRequestException('অফারটি আর উপলব্ধ নেই');
+      const offer = fRes.rows[0];
+
+      const uRes = await client.query(`SELECT membership_level FROM users WHERE id = $1`, [req.user.sub]);
+      const level = uRes.rows[0].membership_level || 'PREMIUM';
+      const extraComm = Number(offer.extra_commission_json?.[level] || 0);
+      const costMinor = Math.max(100, Number(offer.sell_price_minor) - extraComm);
+
+      const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
+      const escrowId = await this.ledger.getSystemAccountId(client, 'SYS_ESCROW');
+      const txId = await this.ledger.postDoubleEntry(client, {
+        debitAccountId: wallet.id,
+        creditAccountId: escrowId,
+        amountMinor: costMinor,
+        txType: 'OFFER_PURCHASE',
+        description: `Offer: ${offer.name} -> ${targetPhone}`,
+        requireSufficientDebitBalance: true,
+      });
+
+      const ins = await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, ledger_tx_id)
+         VALUES ($1, 'OFFER', $2, $3, $4, $5, $6, $7, 'PENDING', $8, $9::jsonb, $10) RETURNING *`,
+        [
+          req.user.sub,
+          offer.operator_name,
+          targetPhone,
+          Number(offer.price_minor),
+          Number(offer.discount_minor) + extraComm,
+          costMinor,
+          Number(offer.coin_reward || 0),
+          offer.name,
+          JSON.stringify({ offerId: offer.id, offerName: offer.name, offerType: offer.offer_type }),
+          txId,
+        ],
+      );
+      return ins.rows[0];
+    });
+    await this.notifier.notifyAdminsNewRequest({
+      type: 'OFFER',
+      title: 'নতুন Offer অর্ডার',
+      provider: order.provider,
+      targetPhone,
+      amountMinor: Number(order.cost_minor),
+      userPhone: req.user.phone,
+      note: order.trnx_note,
+    });
+    return { order };
+  }
+
+  @Get('shop/products')
+  async listShopProducts() {
+    const res = await this.db.query(`SELECT * FROM shop_products WHERE is_active = TRUE ORDER BY created_at DESC`);
+    return { products: res.rows };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('shop/orders')
+  async buyShopProduct(@Req() req: any, @Body() body: any) {
+    const productId = String(body.productId || '').trim();
+    const quantity = Math.max(1, Math.round(Number(body.quantity || 1)));
+    const deliveryPhone = String(body.deliveryPhone || '').trim();
+    const deliveryAddress = String(body.deliveryAddress || '').trim();
+    await this.verifyPin(req.user.sub, body.pin);
+    if (!productId || deliveryPhone.length < 10) throw new BadRequestException('সঠিক প্রোডাক্ট ও যোগাযোগের নম্বর দিন');
+
+    const order = await this.db.withTransaction(async (client) => {
+      const pRes = await client.query(`SELECT * FROM shop_products WHERE id = $1 AND is_active = TRUE FOR UPDATE`, [productId]);
+      if (pRes.rowCount === 0) throw new BadRequestException('প্রোডাক্টটি পাওয়া যায়নি');
+      const prod = pRes.rows[0];
+      if (Number(prod.stock) < quantity) throw new BadRequestException('স্টক পর্যাপ্ত নয়');
+
+      const totalMinor = Number(prod.price_minor) * quantity;
+      const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
+      const escrowId = await this.ledger.getSystemAccountId(client, 'SYS_ESCROW');
+      const txId = await this.ledger.postDoubleEntry(client, {
+        debitAccountId: wallet.id,
+        creditAccountId: escrowId,
+        amountMinor: totalMinor,
+        txType: 'SHOP_ORDER',
+        description: `My Shop: ${prod.name} x${quantity}`,
+        requireSufficientDebitBalance: true,
+      });
+
+      await client.query(`UPDATE shop_products SET stock = stock - $1 WHERE id = $2`, [quantity, prod.id]);
+
+      const ins = await client.query(
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note, meta_json, ledger_tx_id)
+         VALUES ($1, 'SHOP', 'My Shop', $2, $3, $3, 'PENDING', $4, $5::jsonb, $6) RETURNING *`,
+        [
+          req.user.sub,
+          deliveryPhone,
+          totalMinor,
+          `${prod.name} (x${quantity})`,
+          JSON.stringify({ productId: prod.id, productName: prod.name, imageUrl: prod.image_url, quantity, deliveryAddress }),
+          txId,
+        ],
+      );
+      return ins.rows[0];
+    });
+    await this.notifier.notifyAdminsNewRequest({
+      type: 'SHOP',
+      title: 'নতুন My Shop অর্ডার',
+      provider: 'My Shop',
+      targetPhone: deliveryPhone,
+      amountMinor: Number(order.cost_minor),
+      userPhone: req.user.phone,
+      note: order.trnx_note,
+    });
+    return { order };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('shop/orders')
+  async myShopHistory(@Req() req: any) {
+    const res = await this.db.query(
+      `SELECT * FROM service_orders WHERE user_id = $1 AND order_type = 'SHOP' ORDER BY created_at DESC LIMIT 100`,
+      [req.user.sub],
+    );
+    return { orders: res.rows };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('orders/history')
+  async fullHistory(@Req() req: any, @Query('type') type?: string) {
+    const ordersRes = await this.db.query(
+      `SELECT id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, created_at
+       FROM service_orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      [req.user.sub],
+    );
+    const addsRes = await this.db.query(
+      `SELECT id, 'ADD_BALANCE' AS order_type, gateway AS provider, sender_number AS target_phone,
+              amount_minor, 0 AS commission_minor, amount_minor AS cost_minor, 0 AS coin_reward,
+              status, COALESCE(NULLIF(admin_note,''), 'TrxID: ' || trx_id) AS trnx_note, '{}'::jsonb AS meta_json, created_at
+       FROM add_balance_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`,
+      [req.user.sub],
+    );
+    let combined = [...ordersRes.rows, ...addsRes.rows].sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+    if (type && type !== 'ALL') {
+      combined = combined.filter((x) => x.order_type === type);
+    }
+    return { history: combined };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('membership/upgrade')
+  async upgradeMembership(@Req() req: any, @Body() body: any) {
+    const level = String(body.level || '').toUpperCase();
+    if (!['PREMIUM', 'PRO'].includes(level)) throw new BadRequestException('শুধুমাত্র Premium অথবা Pro সিলেক্ট করুন');
+    await this.verifyPin(req.user.sub, body.pin);
+
+    await this.db.withTransaction(async (client) => {
+      const planRes = await client.query(`SELECT * FROM membership_plans WHERE code = $1`, [level]);
+      const plan = planRes.rows[0];
+      const fee = Number(plan.price_minor || 0);
+      if (fee > 0) {
+        const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
+        const revId = await this.ledger.getSystemAccountId(client, 'SYS_REVENUE');
+        await this.ledger.postDoubleEntry(client, {
+          debitAccountId: wallet.id,
+          creditAccountId: revId,
+          amountMinor: fee,
+          txType: 'MEMBERSHIP_UPGRADE',
+          description: `Upgrade to ${plan.title}`,
+          requireSufficientDebitBalance: true,
+        });
+      }
+      await client.query(`UPDATE users SET membership_level = $1 WHERE id = $2`, [level, req.user.sub]);
+    });
+    return { success: true, membershipLevel: level, message: `অভিনন্দন! আপনার মেম্বারশিপ এখন ${level}` };
+  }
+}

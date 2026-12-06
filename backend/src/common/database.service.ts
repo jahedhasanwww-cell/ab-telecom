@@ -1,21 +1,190 @@
-import { Injectable, OnModuleDestroy, Logger } from '@nestjs/common';
+import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as bcrypt from 'bcryptjs';
 
-const RETRYABLE_PG_CODES = new Set(['40P01', '40001']); // deadlock_detected, serialization_failure
+const RETRYABLE_PG_CODES = new Set(['40P01', '40001']);
 
 @Injectable()
-export class DatabaseService implements OnModuleDestroy {
+export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly pool: Pool;
   private readonly logger = new Logger(DatabaseService.name);
 
   constructor(private readonly config: ConfigService) {
+    const connectionString = this.config.get<string>('DATABASE_URL') || '';
+    const useSsl =
+      connectionString.includes('.render.com') ||
+      connectionString.includes('sslmode=require') ||
+      this.config.get<string>('DATABASE_SSL') === 'true';
+
     this.pool = new Pool({
-      connectionString: this.config.get<string>('DATABASE_URL'),
-      max: 20,
+      connectionString,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+      max: 15,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: 15000,
     });
+  }
+
+  async onModuleInit() {
+    try {
+      const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
+      if (fs.existsSync(schemaFile)) {
+        await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
+        this.logger.log('Database v2 schema initialized.');
+      }
+      await this.seedInitialData();
+      this.logger.log('Initial seed data verified.');
+    } catch (err) {
+      this.logger.error('Database auto-init failed', err as any);
+    }
+  }
+
+  private async seedInitialData() {
+    const sysAccounts = [
+      ['SYS_CASH_CLEARING', 'SYSTEM'],
+      ['SYS_ESCROW', 'SYSTEM'],
+      ['SYS_REVENUE', 'SYSTEM'],
+    ];
+    for (const [code, type] of sysAccounts) {
+      await this.pool.query(
+        `INSERT INTO accounts (account_code, account_type, balance_minor)
+         VALUES ($1, $2, 0) ON CONFLICT (account_code) DO NOTHING`,
+        [code, type],
+      );
+    }
+
+    // Priority Order: 1. Mobile Recharge, 2. bKash / Nagad, 3. Offer, 4. My Shop, 5. Empty Custom Slot
+    const services = [
+      ['recharge', 'Mobile Recharge', 'recharge', 1, true, false, { quickAmounts: [20, 50, 100, 150] }],
+      ['mbanking', 'bKash / Nagad', 'mbanking', 2, true, false, {
+        quickAmounts: [1000, 2040, 3060, 5100, 10200],
+        channels: {
+          bKash: { active: true, commissionPct: 0, chargePct: 0 },
+          Nagad: { active: true, commissionPct: 0, chargePct: 0 },
+        },
+      }],
+      ['offer', 'Offer', 'offer', 3, true, false, {}],
+      ['my_shop', 'My Shop', 'shop', 4, true, false, {}],
+      ['custom_slot', 'Coming Soon', 'custom', 5, false, true, { description: 'Reserved future service slot' }],
+    ];
+    for (const [code, title, icon, sort, active, custom, cfg] of services) {
+      await this.pool.query(
+        `INSERT INTO app_services (code, title, icon_key, sort_order, is_active, is_custom_slot, config_json)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT (code) DO NOTHING`,
+        [code, title, icon, sort, active, custom, JSON.stringify(cfg)],
+      );
+    }
+
+    // Membership Plans (ONLY 2: Premium & Pro)
+    await this.pool.query(
+      `INSERT INTO membership_plans (code, title, price_minor, recharge_commission_pct, mbanking_charge_pct, offer_extra_discount_minor, icon_key, benefits_json)
+       VALUES
+       ('PREMIUM', 'Premium', 0, 2.50, 0.00, 0, 'crown', '["২.৫% রিচার্জ কমিশন","দ্রুত বিকাশ ও নগদ লেনদেন","এক্সক্লুসিভ অফার অ্যাক্সেস"]'::jsonb),
+       ('PRO', 'Pro', 50000, 3.50, 0.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","প্রতি অফারে অতিরিক্ত ৳৫ ছাড়","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
+       ON CONFLICT (code) DO NOTHING`,
+    );
+
+    // Settings: Helpline, Payment Gateways, Zero-Miss Notification Config (Telegram + FCM)
+    await this.pool.query(
+      `INSERT INTO app_settings (setting_key, value_json) VALUES
+       ('helpline', '{"whatsapp":"https://wa.me/8801700000000","telegram":"https://t.me/abtelecom","facebook":"https://facebook.com/abtelecom","phone":"+8801700000000"}'::jsonb),
+       ('gateways', '{"bKash":"01700000000 (Personal)","Nagad":"01800000000 (Personal)","note":"টাকা Send Money করে TrxID সাবমিট করুন।"}'::jsonb),
+       ('notifications', '{"telegramEnabled":false,"telegramBotToken":"","telegramChatId":"","fcmEnabled":true}'::jsonb)
+       ON CONFLICT (setting_key) DO NOTHING`,
+    );
+
+    const ops = [
+      ['GP', 'GP', '#0078D7', 1],
+      ['ROBI', 'Robi', '#E31837', 2],
+      ['AIRTEL', 'Airtel', '#D9001B', 3],
+      ['BL', 'Banglalink', '#F47920', 4],
+      ['TT', 'Teletalk', '#1B9E4B', 5],
+      ['SKITTO', 'Skitto', '#7B2CBF', 6],
+    ];
+    for (const [code, name, color, sort] of ops) {
+      await this.pool.query(
+        `INSERT INTO operators (code, name, brand_color, sort_order)
+         VALUES ($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING`,
+        [code, name, color, sort],
+      );
+    }
+
+    const noticeCount = await this.pool.query('SELECT COUNT(*)::int AS c FROM notices');
+    if (noticeCount.rows[0].c === 0) {
+      await this.pool.query(
+        `INSERT INTO notices (title, body, is_active, sort_order) VALUES ($1, $2, TRUE, 1)`,
+        [
+          'Welcome to AB Telecom 🎉',
+          'সম্মানিত গ্রাহক, AB Telecom-এ আপনাকে স্বাগতম! আমাদের অ্যাপ থেকে এখন আরও দ্রুত মোবাইল রিচার্জ, বিকাশ/নগদ, আকর্ষণীয় অফার এবং My Shop থেকে পছন্দের পণ্য কিনতে পারবেন।
+
+যেকোনো প্রয়োজনে আমাদের Helpline-এ যোগাযোগ করুন। ধন্যবাদ! ❤️',
+        ],
+      );
+    }
+
+    const adminHash = await bcrypt.hash('Admin@123456', 10);
+    const userHash = await bcrypt.hash('User@123456', 10);
+    const pinHash = await bcrypt.hash('1234', 10);
+
+    const adminRes = await this.pool.query(`SELECT id FROM users WHERE email = 'admin@abtelecom.app' OR phone = '01800000000' LIMIT 1`);
+    if (adminRes.rowCount === 0) {
+      await this.pool.query(
+        `INSERT INTO users (full_name, email, phone, password_hash, pin_hash, role, membership_level)
+         VALUES ('AB Telecom Admin', 'admin@abtelecom.app', '01800000000', $1, $2, 'ADMIN', 'PRO')`,
+        [adminHash, pinHash],
+      );
+    } else {
+      await this.pool.query(
+        `UPDATE users SET phone = COALESCE(phone, '01800000000'), pin_hash = COALESCE(pin_hash, $1), role = 'ADMIN' WHERE id = $2`,
+        [pinHash, adminRes.rows[0].id],
+      );
+    }
+
+    const userRes = await this.pool.query(`SELECT id FROM users WHERE email = 'user@abtelecom.app' OR phone = '01700000000' LIMIT 1`);
+    let userId: string;
+    if (userRes.rowCount === 0) {
+      const ins = await this.pool.query(
+        `INSERT INTO users (full_name, email, phone, password_hash, pin_hash, role, membership_level, coin_balance)
+         VALUES ('Jahidul Islam', 'user@abtelecom.app', '01700000000', $1, $2, 'USER', 'PREMIUM', 800)
+         RETURNING id`,
+        [userHash, pinHash],
+      );
+      userId = ins.rows[0].id;
+    } else {
+      userId = userRes.rows[0].id;
+      await this.pool.query(
+        `UPDATE users SET phone = COALESCE(phone, '01700000000'), pin_hash = COALESCE(pin_hash, $1) WHERE id = $2`,
+        [pinHash, userId],
+      );
+    }
+
+    const accRes = await this.pool.query(`SELECT id FROM accounts WHERE user_id = $1 AND account_type = 'WALLET' LIMIT 1`, [userId]);
+    if (accRes.rowCount === 0) {
+      const newAcc = await this.pool.query(
+        `INSERT INTO accounts (user_id, account_code, account_type, balance_minor)
+         VALUES ($1, $2, 'WALLET', 500000) RETURNING id`,
+        [userId, `WALLET_${userId}`],
+      );
+      const sysClearing = await this.pool.query(`SELECT id FROM accounts WHERE account_code = 'SYS_CASH_CLEARING' LIMIT 1`);
+      if (sysClearing.rowCount > 0) {
+        const tx = await this.pool.query(
+          `INSERT INTO ledger_transactions (reference_code, tx_type, description)
+           VALUES ($1, 'OPENING_BALANCE', 'Demo User Opening Balance') ON CONFLICT DO NOTHING RETURNING id`,
+          [`OPEN_${userId.slice(0, 8)}`],
+        );
+        if (tx.rowCount > 0) {
+          await this.pool.query(
+            `INSERT INTO ledger_entries (transaction_id, account_id, direction, amount_minor)
+             VALUES ($1, $2, 'DEBIT', 500000), ($1, $3, 'CREDIT', 500000)`,
+            [tx.rows[0].id, sysClearing.rows[0].id, newAcc.rows[0].id],
+          );
+          await this.pool.query(`UPDATE accounts SET balance_minor = balance_minor - 500000 WHERE id = $1`, [sysClearing.rows[0].id]);
+        }
+      }
+    }
   }
 
   async query<T extends QueryResultRow = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
@@ -27,14 +196,7 @@ export class DatabaseService implements OnModuleDestroy {
     return res.rows[0]?.ok === 1;
   }
 
-  /**
-   * Step 10: Runs a transactional callback with SERIALIZABLE / READ COMMITTED safety
-   * and automatic retry (up to 5 attempts) on deadlock (40P01) or serialization failure (40001).
-   */
-  async withTransaction<T>(
-    callback: (client: PoolClient) => Promise<T>,
-    maxRetries = 5,
-  ): Promise<T> {
+  async withTransaction<T>(callback: (client: PoolClient) => Promise<T>, maxRetries = 5): Promise<T> {
     let attempt = 0;
     while (true) {
       attempt += 1;
@@ -48,10 +210,7 @@ export class DatabaseService implements OnModuleDestroy {
         await client.query('ROLLBACK').catch(() => undefined);
         if (RETRYABLE_PG_CODES.has(err?.code) && attempt < maxRetries) {
           const backoffMs = 40 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 30);
-          this.logger.warn(
-            `Retryable PostgreSQL error (${err.code}). Retrying attempt ${attempt + 1}/${maxRetries} after ${backoffMs}ms`,
-          );
-          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          await new Promise((r) => setTimeout(r, backoffMs));
           continue;
         }
         throw err;
@@ -61,9 +220,6 @@ export class DatabaseService implements OnModuleDestroy {
     }
   }
 
-  /**
-   * Step 10: Deadlock prevention — always lock accounts in deterministic sorted UUID order.
-   */
   async lockAccountsInOrder(client: PoolClient, accountIds: string[]): Promise<void> {
     const uniqueSorted = Array.from(new Set(accountIds.filter(Boolean))).sort();
     if (uniqueSorted.length === 0) return;

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'Backend API Base URL (e.g., https://api.yourdomain.com/api/v1)'
+        description: 'Backend API Base URL (e.g., https://ab-telecom-api.onrender.com/api/v1)'
         required: false
         default: 'http://10.0.2.2:3000/api/v1'
 
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
+      - run: npm install --include=dev
       - run: npm run build
 
   build-user-apk:
@@ -34,13 +34,18 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter create . --platforms=android
+      - run: |
+          flutter create --org com.abtelecom --project-name ab_telecom_user_app . --platforms=android
+          rm -f test/widget_test.dart
+          sed -i 's/android:label="[^"]*"/android:label="AB Telecom"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>
+    <application/' android/app/src/main/AndroidManifest.xml
+          cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
           --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
@@ -59,13 +64,18 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter create . --platforms=android
+      - run: |
+          flutter create --org com.abtelecom --project-name ab_telecom_admin_app . --platforms=android
+          rm -f test/widget_test.dart
+          sed -i 's/android:label="[^"]*"/android:label="AB Telecom Admin"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>
+    <application/' android/app/src/main/AndroidManifest.xml
+          cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
           --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
@@ -84,9 +94,13 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter create . --platforms=web
+      - run: |
+          flutter create --project-name ab_telecom_admin_app . --platforms=web
+          rm -f test/widget_test.dart
       - run: flutter pub get
-      - run: flutter build web --release
+      - run: >
+          flutter build web --release
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-admin-web

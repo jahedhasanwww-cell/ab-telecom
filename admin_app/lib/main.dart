@@ -1,68 +1,98 @@
 import 'package:flutter/material.dart';
-import 'package:easy_localization/easy_localization.dart';
-import 'theme/app_theme.dart';
-import 'services/admin_api_service.dart';
-import 'screens/admin_login_screen.dart';
-import 'screens/admin_shell_screen.dart';
+import 'core/admin_api.dart';
+import 'core/admin_state.dart';
+import 'widgets/animated_admin_logo.dart';
+import 'screens/admin_login_pin_screens.dart';
+import 'screens/admin_shell.dart';
 
-Future<void> main() async {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await EasyLocalization.ensureInitialized();
-
-  runApp(
-    EasyLocalization(
-      supportedLocales: const [Locale('bn'), Locale('en')],
-      path: 'assets/translations',
-      fallbackLocale: const Locale('bn'),
-      startLocale: const Locale('bn'),
-      child: const ABTelecomAdminApp(),
-    ),
-  );
+  final api = AdminApi();
+  final state = AdminState();
+  await api.init();
+  await state.loadPrefs();
+  runApp(AbTelecomAdminApp(api: api, state: state));
 }
 
-class ABTelecomAdminApp extends StatefulWidget {
-  const ABTelecomAdminApp({super.key});
+class AbTelecomAdminApp extends StatefulWidget {
+  final AdminApi api;
+  final AdminState state;
+  const AbTelecomAdminApp({super.key, required this.api, required this.state});
 
   @override
-  State<ABTelecomAdminApp> createState() => _ABTelecomAdminAppState();
+  State<AbTelecomAdminApp> createState() => _AbTelecomAdminAppState();
 }
 
-class _ABTelecomAdminAppState extends State<ABTelecomAdminApp> {
-  final AdminApiService _api = AdminApiService();
-  ThemeMode _themeMode = ThemeMode.light;
-  bool _ready = false;
+class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindingObserver {
+  bool _showSplash = true;
   bool _loggedIn = false;
+  bool _pinUnlocked = false;
+  DateTime? _pausedAt;
 
   @override
   void initState() {
     super.initState();
-    _api.hasSession().then((v) {
-      if (mounted) setState(() { _loggedIn = v; _ready = true; });
+    WidgetsBinding.instance.addObserver(this);
+    _loggedIn = widget.api.isLoggedIn;
+    widget.state.addListener(() {
+      if (mounted) setState(() {});
     });
   }
 
-  void _toggleTheme() {
-    setState(() {
-      _themeMode = _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
-    });
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed && _loggedIn && _pinUnlocked) {
+      if (_pausedAt != null && DateTime.now().difference(_pausedAt!).inSeconds >= 20) {
+        setState(() => _pinUnlocked = false);
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      debugShowCheckedModeBanner: false,
       title: 'AB Telecom Admin',
-      localizationsDelegates: context.localizationDelegates,
-      supportedLocales: context.supportedLocales,
-      locale: context.locale,
-      theme: AdminTheme.light(context.locale),
-      darkTheme: AdminTheme.dark(context.locale),
-      themeMode: _themeMode,
-      home: !_ready
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : _loggedIn
-              ? AdminShellScreen(api: _api, onToggleTheme: _toggleTheme)
-              : AdminLoginScreen(api: _api, onToggleTheme: _toggleTheme),
+      debugShowCheckedModeBanner: false,
+      themeMode: widget.state.themeMode,
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: AdminColors.indigo, scaffoldBackgroundColor: AdminColors.surfaceLight),
+      darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark, colorSchemeSeed: AdminColors.indigo, scaffoldBackgroundColor: AdminColors.surfaceDark),
+      home: _showSplash
+          ? AdminSplashScreen(onDone: () => setState(() => _showSplash = false))
+          : !_loggedIn
+              ? AdminLoginScreen(
+                  api: widget.api,
+                  state: widget.state,
+                  onPasswordVerified: () => setState(() {
+                    _loggedIn = true;
+                    _pinUnlocked = false; // Step 2: Enforce Admin PIN Lock right after password login!
+                  }),
+                )
+              : !_pinUnlocked
+                  ? AdminPinLockScreen(
+                      api: widget.api,
+                      state: widget.state,
+                      onUnlocked: () => setState(() => _pinUnlocked = true),
+                      onForceLogout: () => setState(() {
+                        _loggedIn = false;
+                        _pinUnlocked = false;
+                      }),
+                    )
+                  : AdminShell(
+                      api: widget.api,
+                      state: widget.state,
+                      onLogout: () => setState(() {
+                        _loggedIn = false;
+                        _pinUnlocked = false;
+                      }),
+                    ),
     );
   }
 }
