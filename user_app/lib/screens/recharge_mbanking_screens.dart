@@ -140,6 +140,7 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
               TextField(
                 controller: _phoneCtrl,
                 keyboardType: TextInputType.phone,
+                inputFormatters: phoneInputFormatters(),
                 onChanged: _autoDetectOperator,
                 decoration: InputDecoration(
                   labelText: widget.state.t('মোবাইল নম্বর', 'Mobile number'),
@@ -183,8 +184,8 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
             icon: const Icon(Icons.arrow_forward_rounded),
             label: Text(widget.state.t('পরবর্তী ধাপ', 'Next'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             onPressed: () {
-              if (_phoneCtrl.text.trim().length < 10 || _amount < 10) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক মোবাইল নম্বর ও কমপক্ষে ৳১০ দিন', 'Enter valid phone & min ৳10'))));
+              if (!isValidElevenDigitPhone(_phoneCtrl.text) || _amount < 10) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক ১১ ডিজিটের মোবাইল নম্বর ও কমপক্ষে ৳১০ দিন', 'Enter valid phone & min ৳10'))));
                 return;
               }
               setState(() => _step = 1);
@@ -463,6 +464,7 @@ class _MbankingFlowScreenState extends State<MbankingFlowScreen> {
               TextField(
                 controller: _phoneCtrl,
                 keyboardType: TextInputType.phone,
+                inputFormatters: phoneInputFormatters(),
                 decoration: InputDecoration(labelText: '$_provider ${widget.state.t("নম্বর", "Number")}', hintText: '01XXXXXXXXX', prefixIcon: Icon(Icons.phone_iphone_rounded, color: _brandColor), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
               ),
               const SizedBox(height: 14),
@@ -496,8 +498,8 @@ class _MbankingFlowScreenState extends State<MbankingFlowScreen> {
             icon: const Icon(Icons.arrow_forward_rounded),
             label: Text('${widget.state.t("পরবর্তী ধাপ", "Next")} ($_provider)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             onPressed: () {
-              if (_phoneCtrl.text.trim().length < 10 || _amount < 50) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক নম্বর এবং কমপক্ষে ৳৫০ দিন', 'Enter valid number & min ৳50'))));
+              if (!isValidElevenDigitPhone(_phoneCtrl.text) || _amount < 50) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক ১১ ডিজিটের নম্বর এবং কমপক্ষে ৳৫০ দিন', 'Enter valid number & min ৳50'))));
                 return;
               }
               setState(() => _step = 1);

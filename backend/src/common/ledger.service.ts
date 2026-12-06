@@ -43,6 +43,7 @@ export class LedgerService {
       description: string;
       metadata?: Record<string, any>;
       requireSufficientDebitBalance?: boolean;
+      allowNegativeLimitMinor?: number;
     },
   ): Promise<string> {
     const amount = Math.round(params.amountMinor);
@@ -56,7 +57,11 @@ export class LedgerService {
     if (params.requireSufficientDebitBalance) {
       const balRes = await client.query(`SELECT balance_minor FROM accounts WHERE id = $1`, [params.debitAccountId]);
       const currentBal = Number(balRes.rows[0]?.balance_minor || 0);
-      if (currentBal < amount) {
+      const limitMinor = Math.max(0, Math.round(params.allowNegativeLimitMinor || 0));
+      if (currentBal - amount < -limitMinor) {
+        if (limitMinor > 0) {
+          throw new BadRequestException(`আপনার সর্বোচ্চ মাইনাস লিমিট (-৳${(limitMinor / 100).toFixed(0)}) অতিক্রম করেছে`);
+        }
         throw new BadRequestException('পর্যাপ্ত ব্যালেন্স নেই (Insufficient balance)');
       }
     }

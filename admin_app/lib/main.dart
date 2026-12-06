@@ -34,11 +34,8 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loggedIn = widget.api.isLoggedIn;
-    // If auto-lock is Off (0), resume directly into dashboard when already logged in!
     _pinUnlocked = _loggedIn && widget.state.autoLockMinutes == 0;
-    widget.state.addListener(() {
-      if (mounted) setState(() {});
-    });
+    widget.state.addListener(() { if (mounted) setState(() {}); });
   }
 
   @override
@@ -65,38 +62,15 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
       title: 'AB Telecom Admin',
       debugShowCheckedModeBanner: false,
       themeMode: widget.state.themeMode,
-      theme: ThemeData(useMaterial3: true, colorSchemeSeed: AdminColors.indigo, scaffoldBackgroundColor: AdminColors.surfaceLight),
-      darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark, colorSchemeSeed: AdminColors.indigo, scaffoldBackgroundColor: AdminColors.surfaceDark),
+      theme: ThemeData(useMaterial3: true, colorSchemeSeed: AdminColors.brightBlue, scaffoldBackgroundColor: AdminColors.surfaceLight),
+      darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark, colorSchemeSeed: AdminColors.brightBlue, scaffoldBackgroundColor: AdminColors.surfaceDark),
       home: _showSplash
           ? AdminSplashScreen(onDone: () => setState(() => _showSplash = false))
           : !_loggedIn
-              ? AdminLoginScreen(
-                  api: widget.api,
-                  state: widget.state,
-                  onPasswordVerified: () => setState(() {
-                    _loggedIn = true;
-                    _pinUnlocked = false;
-                  }),
-                )
+              ? AdminLoginScreen(api: widget.api, state: widget.state, onPasswordVerified: () => setState(() { _loggedIn = true; _pinUnlocked = false; }))
               : !_pinUnlocked
-                  ? AdminPinLockScreen(
-                      api: widget.api,
-                      state: widget.state,
-                      onUnlocked: () => setState(() => _pinUnlocked = true),
-                      onForceLogout: () => setState(() {
-                        _loggedIn = false;
-                        _pinUnlocked = false;
-                      }),
-                    )
-                  : AdminShell(
-                      api: widget.api,
-                      state: widget.state,
-                      onLogout: () => setState(() {
-                        _loggedIn = false;
-                        _pinUnlocked = false;
-                      }),
-                      onManualLock: () => setState(() => _pinUnlocked = false),
-                    ),
+                  ? AdminPinLockScreen(api: widget.api, state: widget.state, onUnlocked: () => setState(() => _pinUnlocked = true), onForceLogout: () => setState(() { _loggedIn = false; _pinUnlocked = false; }))
+                  : AdminShell(api: widget.api, state: widget.state, onLogout: () => setState(() { _loggedIn = false; _pinUnlocked = false; }), onManualLock: () => setState(() => _pinUnlocked = false)),
     );
   }
 }

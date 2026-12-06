@@ -19,6 +19,7 @@ class AdminShell extends StatefulWidget {
 
 class _AdminShellState extends State<AdminShell> {
   int _tab = 0;
+  String _usersInitialFilter = 'ALL';
   Map<String, dynamic> _dash = {};
   int _pendingBadge = 0;
   String _lastAlertId = '';
@@ -39,6 +40,9 @@ class _AdminShellState extends State<AdminShell> {
   Future<void> _initNotif() async {
     await NativeAdminNotifier.requestPermission();
     final ok = await NativeAdminNotifier.hasPermission();
+    if (widget.state.bgAlertsEnabled && widget.api.token.isNotEmpty) {
+      await NativeAdminNotifier.startBackgroundService(AdminApi.baseUrl, widget.api.token);
+    }
     if (mounted) setState(() => _notifPermGranted = ok);
   }
 
@@ -74,7 +78,6 @@ class _AdminShellState extends State<AdminShell> {
       if (mounted) {
         final isBrandNew = latestId.isNotEmpty && latestId != _lastAlertId && (_lastAlertId.isNotEmpty || total > _pendingBadge);
         if (isBrandNew) {
-          // Real Android System Status Bar Notification + Sound + Vibration!
           await NativeAdminNotifier.show('নতুন রিকোয়েস্ট — AB Telecom 🔔', latestSummary);
           SystemSound.play(SystemSoundType.alert);
           HapticFeedback.heavyImpact();
@@ -97,16 +100,11 @@ class _AdminShellState extends State<AdminShell> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_tab != 0) {
-          setState(() => _tab = 0);
-          return;
-        }
+        if (_tab != 0) { setState(() => _tab = 0); return; }
         final now = DateTime.now();
         if (_lastBackPress == null || now.difference(_lastBackPress!) > const Duration(seconds: 2)) {
           _lastBackPress = now;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(widget.state.t('অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন', 'Press back again to exit')), duration: const Duration(seconds: 2)),
-          );
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন', 'Press back again to exit')), duration: const Duration(seconds: 2)));
         } else {
           SystemNavigator.pop();
         }
@@ -115,23 +113,12 @@ class _AdminShellState extends State<AdminShell> {
         appBar: AppBar(
           backgroundColor: AdminColors.navy,
           foregroundColor: Colors.white,
-          title: Row(
-            children: [
-              ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/images/app_icon.png', width: 32, height: 32)),
-              const SizedBox(width: 10),
-              const Text('AB Telecom Admin', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
-            ],
-          ),
+          title: Row(children: [ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.asset('assets/images/app_icon.png', width: 32, height: 32)), const SizedBox(width: 10), const Text('AB Telecom Admin', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17))]),
           actions: [
             Stack(
               children: [
                 IconButton(icon: const Icon(Icons.notifications_active_rounded, color: AdminColors.gold), onPressed: () => setState(() { _liveBannerText = null; _tab = 2; })),
-                if (_pendingBadge > 0)
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(12)), child: Text('$_pendingBadge', style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900))),
-                  ),
+                if (_pendingBadge > 0) Positioned(right: 6, top: 6, child: Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(12)), child: Text('$_pendingBadge', style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900)))),
               ],
             ),
             IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () { _loadDashboard(); _pollLiveAlerts(); }),
@@ -146,14 +133,7 @@ class _AdminShellState extends State<AdminShell> {
                   onTap: () => setState(() { _liveBannerText = null; _tab = 2; }),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.bolt_rounded, color: Colors.amberAccent),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text('নতুন রিকোয়েস্ট! $_liveBannerText', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12.5))),
-                        IconButton(icon: const Icon(Icons.close, color: Colors.white, size: 18), onPressed: () => setState(() => _liveBannerText = null)),
-                      ],
-                    ),
+                    child: Row(children: [const Icon(Icons.bolt_rounded, color: Colors.amberAccent), const SizedBox(width: 8), Expanded(child: Text('নতুন রিকোয়েস্ট! $_liveBannerText', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12.5))), IconButton(icon: const Icon(Icons.close, color: Colors.white, size: 18), onPressed: () => setState(() => _liveBannerText = null))]),
                   ),
                 ),
               ),
@@ -162,7 +142,7 @@ class _AdminShellState extends State<AdminShell> {
                 index: _tab,
                 children: [
                   _buildDashboardTab(),
-                  UsersManagerTab(api: widget.api, state: widget.state),
+                  UsersManagerTab(api: widget.api, state: widget.state, initialFilter: _usersInitialFilter),
                   OrdersManagerScreen(api: widget.api, state: widget.state, initialStatus: 'PENDING', embedded: true),
                   AdminSettingsTab(api: widget.api, state: widget.state, onLogout: widget.onLogout, onManualLock: widget.onManualLock),
                 ],
@@ -173,17 +153,16 @@ class _AdminShellState extends State<AdminShell> {
         bottomNavigationBar: NavigationBar(
           selectedIndex: _tab,
           onDestinationSelected: (i) {
-            setState(() => _tab = i);
+            setState(() {
+              _tab = i;
+              if (i == 1) _usersInitialFilter = 'ALL';
+            });
             if (i == 0) _loadDashboard();
           },
           destinations: [
             NavigationDestination(icon: const Icon(Icons.dashboard_outlined), selectedIcon: const Icon(Icons.dashboard_rounded, color: AdminColors.gold), label: widget.state.t('ড্যাশবোর্ড', 'Dashboard')),
             NavigationDestination(icon: const Icon(Icons.people_outline), selectedIcon: const Icon(Icons.people_rounded, color: AdminColors.gold), label: widget.state.t('ইউজার', 'Users')),
-            NavigationDestination(
-              icon: Badge(isLabelVisible: _pendingBadge > 0, label: Text('$_pendingBadge'), child: const Icon(Icons.pending_actions_outlined)),
-              selectedIcon: Badge(isLabelVisible: _pendingBadge > 0, label: Text('$_pendingBadge'), child: const Icon(Icons.pending_actions_rounded, color: AdminColors.gold)),
-              label: widget.state.t('পেন্ডিং', 'Pending'),
-            ),
+            NavigationDestination(icon: Badge(isLabelVisible: _pendingBadge > 0, label: Text('$_pendingBadge'), child: const Icon(Icons.pending_actions_outlined)), selectedIcon: Badge(isLabelVisible: _pendingBadge > 0, label: Text('$_pendingBadge'), child: const Icon(Icons.pending_actions_rounded, color: AdminColors.gold)), label: widget.state.t('পেন্ডিং', 'Pending')),
             NavigationDestination(icon: const Icon(Icons.settings_outlined), selectedIcon: const Icon(Icons.settings_rounded, color: AdminColors.gold), label: widget.state.t('সেটিংস', 'Settings')),
           ],
         ),
@@ -193,6 +172,9 @@ class _AdminShellState extends State<AdminShell> {
 
   Widget _buildDashboardTab() {
     final balanced = _dash['ledgerBalanced'] != false;
+    final totalMinusDue = toIntSafe(_dash['totalMinusDueMinor']);
+    final minusCount = toIntSafe(_dash['minusUsersCount']);
+
     final modules = [
       {'title': widget.state.t('সার্ভিস কন্ট্রোল', 'Service Control'), 'icon': Icons.tune_rounded, 'color': const Color(0xFF4F46E5), 'page': ServiceControlScreen(api: widget.api, state: widget.state)},
       {'title': widget.state.t('অফার ম্যানেজার', 'Offer Manager'), 'icon': Icons.local_offer_rounded, 'color': Colors.deepOrange, 'page': OfferManagerScreen(api: widget.api, state: widget.state)},
@@ -209,7 +191,6 @@ class _AdminShellState extends State<AdminShell> {
       child: ListView(
         padding: const EdgeInsets.all(14),
         children: [
-          // LIVE STATUS BUTTONS: Server Connected + Notification Active!
           Row(
             children: [
               Expanded(
@@ -222,14 +203,7 @@ class _AdminShellState extends State<AdminShell> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     decoration: BoxDecoration(color: (_serverOnline ? AdminColors.emerald : Colors.redAccent).withAlpha(32), borderRadius: BorderRadius.circular(12), border: Border.all(color: _serverOnline ? AdminColors.emerald : Colors.redAccent)),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(_serverOnline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: _serverOnline ? AdminColors.emerald : Colors.redAccent, size: 18),
-                        const SizedBox(width: 6),
-                        Flexible(child: Text(_serverOnline ? widget.state.t('সার্ভার যুক্ত আছে', 'Server Online') : widget.state.t('সার্ভার অফলাইন', 'Server Offline'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _serverOnline ? AdminColors.emerald : Colors.redAccent), overflow: TextOverflow.ellipsis)),
-                      ],
-                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(_serverOnline ? Icons.cloud_done_rounded : Icons.cloud_off_rounded, color: _serverOnline ? AdminColors.emerald : Colors.redAccent, size: 18), const SizedBox(width: 6), Flexible(child: Text(_serverOnline ? widget.state.t('সার্ভার যুক্ত আছে', 'Server Online') : widget.state.t('সার্ভার অফলাইন', 'Server Offline'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _serverOnline ? AdminColors.emerald : Colors.redAccent), overflow: TextOverflow.ellipsis))]),
                   ),
                 ),
               ),
@@ -240,28 +214,21 @@ class _AdminShellState extends State<AdminShell> {
                   onTap: () async {
                     await NativeAdminNotifier.requestPermission();
                     final ok = await NativeAdminNotifier.hasPermission();
+                    if (widget.api.token.isNotEmpty) await NativeAdminNotifier.startBackgroundService(AdminApi.baseUrl, widget.api.token);
                     setState(() => _notifPermGranted = ok);
-                    await NativeAdminNotifier.show('AB Telecom অ্যালার্ট চালু 🔔', 'নতুন রিকোয়েস্ট এলে সাথে সাথেই নোটিফিকেশন পাবেন।');
+                    await NativeAdminNotifier.show('AB Telecom অফলাইন অ্যালার্ট চালু 🔔', 'অ্যাপ বন্ধ থাকলেও নতুন রিকোয়েস্টের নোটিফিকেশন পাবেন।');
                     SystemSound.play(SystemSoundType.alert);
                   },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     decoration: BoxDecoration(color: (_notifPermGranted ? AdminColors.gold : Colors.orange).withAlpha(32), borderRadius: BorderRadius.circular(12), border: Border.all(color: _notifPermGranted ? AdminColors.gold : Colors.orange)),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(_notifPermGranted ? Icons.notifications_active_rounded : Icons.notifications_off_rounded, color: _notifPermGranted ? AdminColors.gold : Colors.orange, size: 18),
-                        const SizedBox(width: 6),
-                        Flexible(child: Text(_notifPermGranted ? widget.state.t('নোটিফিকেশন চালু', 'Alerts Active') : widget.state.t('অনুমতি দিন', 'Enable Alerts'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _notifPermGranted ? AdminColors.gold : Colors.orange), overflow: TextOverflow.ellipsis)),
-                      ],
-                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(_notifPermGranted ? Icons.notifications_active_rounded : Icons.notifications_off_rounded, color: _notifPermGranted ? AdminColors.gold : Colors.orange, size: 18), const SizedBox(width: 6), Flexible(child: Text(_notifPermGranted ? widget.state.t('অফলাইন অ্যালার্ট চালু', 'Offline Alerts On') : widget.state.t('অনুমতি দিন', 'Enable Alerts'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: _notifPermGranted ? AdminColors.gold : Colors.orange), overflow: TextOverflow.ellipsis))]),
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          // Top 4 Live Stat Cards (Today Receive = Today Balance Added; Today Orders = Success Only!)
           GridView.count(
             crossAxisCount: 2,
             shrinkWrap: true,
@@ -277,16 +244,28 @@ class _AdminShellState extends State<AdminShell> {
             ],
           ),
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(color: (balanced ? AdminColors.emerald : Colors.red).withAlpha(28), borderRadius: BorderRadius.circular(12), border: Border.all(color: balanced ? AdminColors.emerald : Colors.red)),
-            child: Row(
-              children: [
-                Icon(balanced ? Icons.verified_rounded : Icons.warning_rounded, color: balanced ? AdminColors.emerald : Colors.red, size: 20),
-                const SizedBox(width: 8),
-                Expanded(child: Text(balanced ? 'Double-Entry Ledger: BALANCED (Debit = Credit)' : 'Ledger Imbalance Detected!', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: balanced ? AdminColors.emerald : Colors.red))),
-              ],
+          // TOTAL MINUS DUE SUMMARY CARD (Tapping jumps to Users -> Minus Filter!)
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() { _usersInitialFilter = 'MINUS'; _tab = 1; }),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(color: Colors.redAccent.withAlpha(32), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.redAccent)),
+              child: Row(
+                children: [
+                  const Icon(Icons.money_off_csred_rounded, color: Colors.redAccent, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('${widget.state.t("মোট বাকি (মাইনাস ব্যালেন্স)", "Total Minus Due")}: -${widget.state.bdt(totalMinusDue)} ($minusCount জন ইউজার)', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
+                  const Icon(Icons.chevron_right_rounded, color: Colors.redAccent),
+                ],
+              ),
             ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(color: (balanced ? AdminColors.emerald : Colors.red).withAlpha(28), borderRadius: BorderRadius.circular(12), border: Border.all(color: balanced ? AdminColors.emerald : Colors.red)),
+            child: Row(children: [Icon(balanced ? Icons.verified_rounded : Icons.warning_rounded, color: balanced ? AdminColors.emerald : Colors.red, size: 19), const SizedBox(width: 8), Expanded(child: Text(balanced ? 'Double-Entry Ledger: BALANCED (Debit = Credit)' : 'Ledger Imbalance Detected!', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: balanced ? AdminColors.emerald : Colors.red)))]),
           ),
           const SizedBox(height: 14),
           GridView.builder(
@@ -299,26 +278,11 @@ class _AdminShellState extends State<AdminShell> {
               final col = m['color'] as Color;
               return InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => m['page'] as Widget));
-                  _loadDashboard();
-                },
+                onTap: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => m['page'] as Widget)); _loadDashboard(); },
                 child: Container(
                   padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AdminColors.cardBg(context),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AdminColors.cardBorder(context, col), width: 1.3),
-                    boxShadow: [BoxShadow(color: Colors.black.withAlpha(24), blurRadius: 10, offset: const Offset(0, 4))],
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: col.withAlpha(32), shape: BoxShape.circle), child: Icon(m['icon'] as IconData, color: col, size: 28)),
-                      const SizedBox(height: 10),
-                      Text(m['title'] as String, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                    ],
-                  ),
+                  decoration: BoxDecoration(color: AdminColors.cardBg(context), borderRadius: BorderRadius.circular(18), border: Border.all(color: AdminColors.cardBorder(context, col), width: 1.3), boxShadow: [BoxShadow(color: Colors.black.withAlpha(24), blurRadius: 10, offset: const Offset(0, 4))]),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: col.withAlpha(32), shape: BoxShape.circle), child: Icon(m['icon'] as IconData, color: col, size: 28)), const SizedBox(height: 10), Text(m['title'] as String, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))]),
                 ),
               );
             },
@@ -328,19 +292,9 @@ class _AdminShellState extends State<AdminShell> {
     );
   }
 
-  Widget _statCard(String title, String val, Color c) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(gradient: LinearGradient(colors: [c, c.withAlpha(190)]), borderRadius: BorderRadius.circular(16), boxShadow: [BoxShadow(color: c.withAlpha(75), blurRadius: 10, offset: const Offset(0, 4))]),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(title, style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          FittedBox(child: Text(val, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900))),
-        ],
-      ),
-    );
-  }
+  Widget _statCard(String title, String val, Color c) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(gradient: LinearGradient(colors: [c, c.withAlpha(190)]), borderRadius: BorderRadius.circular(16), boxShadow: [BoxShadow(color: c.withAlpha(75), blurRadius: 10, offset: const Offset(0, 4))]),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [Text(title, style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600)), const SizedBox(height: 6), FittedBox(child: Text(val, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)))]),
+      );
 }

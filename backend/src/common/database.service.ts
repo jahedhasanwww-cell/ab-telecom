@@ -5,7 +5,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as bcrypt from 'bcryptjs';
 
-// CRITICAL FIX: Always parse PostgreSQL BIGINT (20) and NUMERIC (1700) as JS Numbers, not Strings!
 types.setTypeParser(20, (val: string) => parseInt(val, 10));
 types.setTypeParser(1700, (val: string) => parseFloat(val));
 
@@ -20,6 +19,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const connectionString = this.config.get<string>('DATABASE_URL') || '';
     const useSsl =
       connectionString.includes('.render.com') ||
+      connectionString.includes('.neon.tech') ||
+      connectionString.includes('.supabase.co') ||
       connectionString.includes('sslmode=require') ||
       this.config.get<string>('DATABASE_SSL') === 'true';
 
@@ -34,45 +35,18 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     try {
-      let isV2Ready = false;
-      try {
-        const vRes = await this.pool.query(
-          `SELECT value_json->>'version' AS v FROM app_settings WHERE setting_key = 'schema_version' LIMIT 1`,
-        );
-        isV2Ready = vRes.rows[0]?.v === '2.0.0';
-      } catch {
-        isV2Ready = false;
-      }
-
-      if (!isV2Ready) {
-        this.logger.log('Upgrading legacy v1 tables to clean AB Telecom v2 schema...');
-        await this.pool.query(`
-          DROP TABLE IF EXISTS
-            ledger_entries,
-            ledger_transactions,
-            service_orders,
-            add_balance_requests,
-            accounts,
-            user_devices,
-            audit_logs,
-            users
-          CASCADE;
-        `);
-      }
-
       const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
       if (fs.existsSync(schemaFile)) {
         await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
-        this.logger.log('Database v3 schema initialized.');
+        this.logger.log('Database v4 non-destructive schema applied.');
       }
-
       await this.seedInitialData();
       await this.pool.query(
         `INSERT INTO app_settings (setting_key, value_json, updated_at)
-         VALUES ('schema_version', '{"version":"3.0.0"}'::jsonb, NOW())
-         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"3.0.0"}'::jsonb, updated_at = NOW()`,
+         VALUES ('schema_version', '{"version":"4.0.0"}'::jsonb, NOW())
+         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"4.0.0"}'::jsonb, updated_at = NOW()`,
       );
-      this.logger.log('AB Telecom v3 database ready.');
+      this.logger.log('AB Telecom v4 database ready.');
     } catch (err) {
       this.logger.error('Database auto-init failed', err as any);
     }
@@ -117,7 +91,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       `INSERT INTO membership_plans (code, title, price_minor, recharge_commission_pct, mbanking_charge_pct, mbanking_commission_pct, offer_commission_pct, shop_commission_pct, offer_extra_discount_minor, icon_key, benefits_json)
        VALUES
        ('PREMIUM', 'Premium', 0, 2.50, 0.00, 0.00, 0.00, 0.00, 0, 'crown', '["২.৫% রিচার্জ কমিশন","দ্রুত বিকাশ ও নগদ লেনদেন","এক্সক্লুসিভ অফার ও মাই শপ"]'::jsonb),
-       ('PRO', 'Pro', 50000, 3.50, 0.00, 0.50, 1.00, 2.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","বিকাশ/নগদ, অফার ও শপে অতিরিক্ত কমিশন","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
+       ('PRO', 'Pro', 50000, 3.50, 0.00, 0.50, 1.00, 2.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","প্রতি অফারে অতিরিক্ত ৳৫ ফ্ল্যাট ছাড়","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
        ON CONFLICT (code) DO NOTHING`,
     );
 
@@ -126,7 +100,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
        ('helpline', '{"whatsapp":"https://wa.me/8801700000000","telegram":"https://t.me/abtelecom","facebook":"https://facebook.com/abtelecom","phone":"+8801700000000"}'::jsonb),
        ('gateways', '{"bKash":"01700000000 (Personal)","Nagad":"01800000000 (Personal)","note":"টাকা Send Money করে TrxID সাবমিট করুন।"}'::jsonb),
        ('notifications', '{"telegramEnabled":false,"telegramBotToken":"","telegramChatId":"","fcmEnabled":true}'::jsonb),
-       ('coin_settings', '{"coinRateBdt":1.0,"minWithdrawCoins":50}'::jsonb)
+       ('coin_settings', '{"coinRateBdt":1.0,"minWithdrawCoins":50}'::jsonb),
+       ('branding', '{"appName":"AB Telecom","logoUrl":""}'::jsonb),
+       ('app_update', '{"latestVersion":"4.0.0","userApkUrl":"","adminApkUrl":"","releaseNotes":"AB Telecom v4 Live"}'::jsonb)
        ON CONFLICT (setting_key) DO NOTHING`,
     );
 
@@ -161,7 +137,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const userHash = await bcrypt.hash('User@123456', 10);
     const pinHash = await bcrypt.hash('1234', 10);
 
-    const adminRes = await this.pool.query(`SELECT id FROM users WHERE email = 'admin@abtelecom.app' OR phone = '01800000000' LIMIT 1`);
+    const adminRes = await this.pool.query(`SELECT id FROM users WHERE role = 'ADMIN' LIMIT 1`);
     if (adminRes.rowCount === 0) {
       await this.pool.query(
         `INSERT INTO users (full_name, email, phone, password_hash, pin_hash, role, membership_level)
@@ -170,22 +146,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const userRes = await this.pool.query(`SELECT id FROM users WHERE email = 'user@abtelecom.app' OR phone = '01700000000' LIMIT 1`);
-    let userId: string;
-    if (userRes.rowCount === 0) {
+    const anyUserRes = await this.pool.query(`SELECT id FROM users WHERE role = 'USER' LIMIT 1`);
+    if (anyUserRes.rowCount === 0) {
       const ins = await this.pool.query(
         `INSERT INTO users (full_name, email, phone, password_hash, pin_hash, role, membership_level, coin_balance)
          VALUES ('Jahidul Islam', 'user@abtelecom.app', '01700000000', $1, $2, 'USER', 'PREMIUM', 800)
          RETURNING id`,
         [userHash, pinHash],
       );
-      userId = ins.rows[0].id;
-    } else {
-      userId = userRes.rows[0].id;
-    }
-
-    const accRes = await this.pool.query(`SELECT id FROM accounts WHERE user_id = $1 AND account_type = 'WALLET' LIMIT 1`, [userId]);
-    if (accRes.rowCount === 0) {
+      const userId = ins.rows[0].id;
       const newAcc = await this.pool.query(
         `INSERT INTO accounts (user_id, account_code, account_type, balance_minor)
          VALUES ($1, $2, 'WALLET', 500000) RETURNING id`,

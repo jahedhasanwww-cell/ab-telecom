@@ -43,7 +43,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF040B1B), AdminColors.navy, Color(0xFF1A1E52)]),
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0A2E8A), AdminColors.brightBlue, Color(0xFF0096D6)]),
         ),
         child: SafeArea(
           child: Center(
@@ -166,7 +166,7 @@ class _AdminPinLockScreenState extends State<AdminPinLockScreen> {
       body: Container(
         width: double.infinity,
         decoration: const BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF040B1B), AdminColors.navy, Color(0xFF171D52)]),
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF0A2E8A), AdminColors.brightBlue, Color(0xFF0096D6)]),
         ),
         child: SafeArea(
           child: Center(

@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/admin_api.dart';
 import '../core/admin_state.dart';
 
@@ -37,11 +40,7 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
     try {
       final from = _dateRange != null ? _fmtDate(_dateRange!.start) : null;
       final to = _dateRange != null ? _fmtDate(_dateRange!.end) : null;
-      final res = await Future.wait([
-        widget.api.getAddBalanceRequests(from: from, to: to),
-        widget.api.getAdminBalanceSends(from: from, to: to),
-        widget.api.getSettings(),
-      ]);
+      final res = await Future.wait([widget.api.getAddBalanceRequests(from: from, to: to), widget.api.getAdminBalanceSends(from: from, to: to), widget.api.getSettings()]);
       _reqs = res[0] as List<dynamic>;
       _sends = res[1] as List<dynamic>;
       final st = res[2] as Map<String, dynamic>;
@@ -150,14 +149,7 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              await widget.api.updateSetting('gateways', {'bKash': bkCtrl.text.trim(), 'Nagad': ngCtrl.text.trim(), 'note': ntCtrl.text.trim()});
-              if (ctx.mounted) Navigator.pop(ctx);
-              _load();
-            },
-            child: const Text('Save'),
-          ),
+          ElevatedButton(onPressed: () async { await widget.api.updateSetting('gateways', {'bKash': bkCtrl.text.trim(), 'Nagad': ngCtrl.text.trim(), 'note': ntCtrl.text.trim()}); if (ctx.mounted) Navigator.pop(ctx); _load(); }, child: const Text('Save')),
         ],
       ),
     );
@@ -177,14 +169,7 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
             IconButton(tooltip: 'Gateway Numbers', icon: const Icon(Icons.account_balance_rounded), onPressed: _editGatewayDialog),
             IconButton(tooltip: 'Admin Send Balance', icon: const Icon(Icons.send_rounded, color: AdminColors.gold), onPressed: _adminSendDialog),
           ],
-          bottom: TabBar(
-            labelColor: AdminColors.gold,
-            unselectedLabelColor: Colors.white70,
-            tabs: [
-              Tab(text: widget.state.t('অ্যাড রিকোয়েস্ট', 'Add Requests')),
-              Tab(text: widget.state.t('অ্যাডমিন সেন্ড লগ', 'Admin Sent Log')),
-            ],
-          ),
+          bottom: TabBar(labelColor: AdminColors.gold, unselectedLabelColor: Colors.white70, tabs: [Tab(text: widget.state.t('অ্যাড রিকোয়েস্ট', 'Add Requests')), Tab(text: widget.state.t('অ্যাডমিন সেন্ড লগ', 'Admin Sent Log'))]),
         ),
         floatingActionButton: FloatingActionButton.extended(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy, icon: const Icon(Icons.send_rounded), label: const Text('Send Balance', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: _adminSendDialog),
         body: _loading
@@ -192,18 +177,10 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
             : Column(
                 children: [
                   if (_dateRange != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                      color: AdminColors.indigo.withAlpha(35),
-                      child: Row(children: [
-                        Expanded(child: Text('${_fmtDate(_dateRange!.start)} → ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
-                        TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear')),
-                      ]),
-                    ),
+                    Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), color: AdminColors.indigo.withAlpha(35), child: Row(children: [Expanded(child: Text('${_fmtDate(_dateRange!.start)} → ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))), TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear'))])),
                   Expanded(
                     child: TabBarView(
                       children: [
-                        // Tab 1: Add Balance Requests
                         _reqs.isEmpty
                             ? const Center(child: Text('কোনো ব্যালেন্স অ্যাড রিকোয়েস্ট নেই'))
                             : RefreshIndicator(
@@ -227,13 +204,7 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
                                             Text('Status: ${r['status']} • ${(r['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first}', style: TextStyle(color: pending ? Colors.orange : AdminColors.emerald, fontWeight: FontWeight.w700, fontSize: 12)),
                                             if (pending) ...[
                                               const SizedBox(height: 10),
-                                              Row(
-                                                children: [
-                                                  Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white), onPressed: () => _approveDialog(r), child: const Text('Approve (PIN)'))),
-                                                  const SizedBox(width: 10),
-                                                  Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent), onPressed: () async { await widget.api.cancelAddBalance(r['id'].toString(), 'Invalid TrxID'); _load(); }, child: const Text('Reject'))),
-                                                ],
-                                              ),
+                                              Row(children: [Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white), onPressed: () => _approveDialog(r), child: const Text('Approve (PIN)'))), const SizedBox(width: 10), Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent), onPressed: () async { await widget.api.cancelAddBalance(r['id'].toString(), 'Invalid TrxID'); _load(); }, child: const Text('Reject')))]),
                                             ],
                                           ],
                                         ),
@@ -242,7 +213,6 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
                                   },
                                 ),
                               ),
-                        // Tab 2: Who Received Direct Balance from Admin!
                         _sends.isEmpty
                             ? const Center(child: Text('এখনো সরাসরি কাউকে ব্যালেন্স পাঠানো হয়নি'))
                             : RefreshIndicator(
@@ -274,7 +244,6 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
   }
 }
 
-// 6. Membership Levels (FIXED! + Separate Commissions for Recharge, bKash/Nagad, Offer & My Shop!)
 class MembershipAdminScreen extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -296,9 +265,7 @@ class _MembershipAdminScreenState extends State<MembershipAdminScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      _plans = await widget.api.getMemberships();
-    } catch (_) {}
+    try { _plans = await widget.api.getMemberships(); } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -378,17 +345,10 @@ class _MembershipAdminScreenState extends State<MembershipAdminScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            CircleAvatar(backgroundColor: AdminColors.indigo, child: Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: AdminColors.gold)),
-                            const SizedBox(width: 12),
-                            Expanded(child: Text('${p['title']} (Fee: ${widget.state.bdt(p['price_minor'])})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16))),
-                            ElevatedButton(onPressed: () => _editPlan(p), child: const Text('Edit')),
-                          ],
-                        ),
+                        Row(children: [CircleAvatar(backgroundColor: AdminColors.indigo, child: Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: AdminColors.gold)), const SizedBox(width: 12), Expanded(child: Text('${p['title']} (Fee: ${widget.state.bdt(p['price_minor'])})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16))), ElevatedButton(onPressed: () => _editPlan(p), child: const Text('Edit'))]),
                         const Divider(height: 18),
                         Text('• Recharge: ${toDoubleSafe(p['recharge_commission_pct'])}%  |  bKash/Nagad: ${toDoubleSafe(p['mbanking_commission_pct'])}%'),
-                        Text('• Offer: ${toDoubleSafe(p['offer_commission_pct'])}% (+${widget.state.bdt(p['offer_extra_discount_minor'])})  |  My Shop: ${toDoubleSafe(p['shop_commission_pct'])}%'),
+                        Text('• Offer: ${toDoubleSafe(p['offer_commission_pct'])}% (+${widget.state.bdt(p['offer_extra_discount_minor'])} flat)  |  My Shop: ${toDoubleSafe(p['shop_commission_pct'])}%'),
                       ],
                     ),
                   ),
@@ -399,6 +359,7 @@ class _MembershipAdminScreenState extends State<MembershipAdminScreen> {
   }
 }
 
+// Notice & Helpline (WITH FULL NOTICE EDIT & ACTIVE TOGGLE!)
 class NoticeHelplineScreen extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -436,25 +397,42 @@ class _NoticeHelplineScreenState extends State<NoticeHelplineScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  void _addNoticeDialog() {
-    final tCtrl = TextEditingController(text: 'জরুরি নোটিশ | AB Telecom');
-    final bCtrl = TextEditingController();
+  void _noticeDialog({Map<String, dynamic>? existing}) {
+    final tCtrl = TextEditingController(text: existing?['title']?.toString() ?? 'জরুরি নোটিশ | AB Telecom');
+    final bCtrl = TextEditingController(text: existing?['body']?.toString() ?? '');
+    bool active = existing == null ? true : existing['is_active'] == true;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('নতুন পপআপ নোটিশ যোগ করুন'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: tCtrl, decoration: const InputDecoration(labelText: 'Title', border: OutlineInputBorder())),
-            const SizedBox(height: 10),
-            TextField(controller: bCtrl, maxLines: 5, decoration: const InputDecoration(labelText: 'Notice Message (বাংলা / Emoji)', border: OutlineInputBorder())),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'নতুন পপআপ নোটিশ যোগ করুন' : 'নোটিশ এডিট করুন'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: tCtrl, decoration: const InputDecoration(labelText: 'Title', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: bCtrl, maxLines: 5, decoration: const InputDecoration(labelText: 'Notice Message (বাংলা / Emoji)', border: OutlineInputBorder())),
+                if (existing != null) SwitchListTile(title: const Text('Active (ইউজার দেখবে)'), value: active, onChanged: (v) => setS(() => active = v)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (existing == null) {
+                  await widget.api.createNotice(tCtrl.text.trim(), bCtrl.text.trim());
+                } else {
+                  await widget.api.updateNotice(existing['id'].toString(), {'title': tCtrl.text.trim(), 'body': bCtrl.text.trim(), 'isActive': active});
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                _load();
+              },
+              child: Text(existing == null ? 'Publish' : 'Update Notice'),
+            ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () async { await widget.api.createNotice(tCtrl.text.trim(), bCtrl.text.trim()); if (ctx.mounted) Navigator.pop(ctx); _load(); }, child: const Text('Publish')),
-        ],
       ),
     );
   }
@@ -463,7 +441,7 @@ class _NoticeHelplineScreenState extends State<NoticeHelplineScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.state.t('নোটিশ ও হেল্পলাইন', 'Notice & Helpline')), backgroundColor: AdminColors.navy, foregroundColor: Colors.white),
-      floatingActionButton: FloatingActionButton.extended(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy, icon: const Icon(Icons.campaign), label: const Text('Add Notice', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: _addNoticeDialog),
+      floatingActionButton: FloatingActionButton.extended(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy, icon: const Icon(Icons.campaign), label: const Text('Add Notice', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: () => _noticeDialog()),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -479,25 +457,27 @@ class _NoticeHelplineScreenState extends State<NoticeHelplineScreen> {
                 const SizedBox(height: 8),
                 TextField(controller: _phCtrl, decoration: const InputDecoration(labelText: 'Helpline Phone', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
-                  onPressed: () async {
-                    await widget.api.updateSetting('helpline', {'whatsapp': _waCtrl.text.trim(), 'telegram': _tgCtrl.text.trim(), 'facebook': _fbCtrl.text.trim(), 'phone': _phCtrl.text.trim()});
-                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Helpline saved!')));
-                  },
-                  child: const Text('Save Helpline Links'),
-                ),
+                ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white), onPressed: () async { await widget.api.updateSetting('helpline', {'whatsapp': _waCtrl.text.trim(), 'telegram': _tgCtrl.text.trim(), 'facebook': _fbCtrl.text.trim(), 'phone': _phCtrl.text.trim()}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Helpline saved!'))); }, child: const Text('Save Helpline Links')),
                 const Divider(height: 30),
-                const Text('Active Popup Notices', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                const Text('Popup Notices (Edit / Delete)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                 const SizedBox(height: 10),
-                ..._notices.map((n) => Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: ListTile(
-                        title: Text(n['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(n['body']?.toString() ?? '', maxLines: 3, overflow: TextOverflow.ellipsis),
-                        trailing: IconButton(icon: const Icon(Icons.delete_outline, color: Colors.redAccent), onPressed: () async { await widget.api.deleteNotice(n['id'].toString()); _load(); }),
+                ..._notices.map((raw) {
+                  final n = Map<String, dynamic>.from(raw);
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: ListTile(
+                      title: Text(n['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text('${n['is_active'] == true ? "Active" : "Hidden"} • ${n['body'] ?? ''}', maxLines: 3, overflow: TextOverflow.ellipsis),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(icon: const Icon(Icons.edit_rounded, color: AdminColors.gold), onPressed: () => _noticeDialog(existing: n)),
+                          IconButton(icon: const Icon(Icons.delete_outline, color: Colors.redAccent), onPressed: () async { await widget.api.deleteNotice(n['id'].toString()); _load(); }),
+                        ],
                       ),
-                    )),
+                    ),
+                  );
+                }),
               ],
             ),
     );
@@ -526,11 +506,7 @@ class _DeviceAuditScreenState extends State<DeviceAuditScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      final res = await Future.wait([widget.api.getDevices(), widget.api.getAuditLogs()]);
-      _devices = res[0];
-      _logs = res[1];
-    } catch (_) {}
+    try { final res = await Future.wait([widget.api.getDevices(), widget.api.getAuditLogs()]); _devices = res[0]; _logs = res[1]; } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -539,45 +515,13 @@ class _DeviceAuditScreenState extends State<DeviceAuditScreen> {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.state.t('ডিভাইস ও অডিট লগ', 'Devices & Audit')),
-          backgroundColor: AdminColors.navy,
-          foregroundColor: Colors.white,
-          bottom: const TabBar(labelColor: AdminColors.gold, unselectedLabelColor: Colors.white70, tabs: [Tab(text: 'User Devices'), Tab(text: 'Audit Logs')]),
-        ),
+        appBar: AppBar(title: Text(widget.state.t('ডিভাইস ও অডিট লগ', 'Devices & Audit')), backgroundColor: AdminColors.navy, foregroundColor: Colors.white, bottom: const TabBar(labelColor: AdminColors.gold, unselectedLabelColor: Colors.white70, tabs: [Tab(text: 'User Devices'), Tab(text: 'Audit Logs')])),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(
                 children: [
-                  ListView.builder(
-                    padding: const EdgeInsets.all(14),
-                    itemCount: _devices.length,
-                    itemBuilder: (_, i) {
-                      final d = _devices[i];
-                      return Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.smartphone_rounded, color: AdminColors.gold),
-                          title: Text('${d['full_name']} (${d['phone']})'),
-                          subtitle: Text('${d['device_name']} • IP: ${d['last_ip']}'),
-                          trailing: TextButton(onPressed: () async { await widget.api.updateUser(d['user_id'].toString(), {'resetDeviceLock': true, 'unlock': true}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Device Lock reset & Account unlocked!'))); }, child: const Text('Reset Lock')),
-                        ),
-                      );
-                    },
-                  ),
-                  ListView.builder(
-                    padding: const EdgeInsets.all(14),
-                    itemCount: _logs.length,
-                    itemBuilder: (_, i) {
-                      final l = _logs[i];
-                      return Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.security_rounded, color: AdminColors.emerald),
-                          title: Text(l['action']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                          subtitle: Text('${l['target_type']}: ${l['target_id']}\n${l['created_at']?.toString().split('.').first ?? ''}'),
-                        ),
-                      );
-                    },
-                  ),
+                  ListView.builder(padding: const EdgeInsets.all(14), itemCount: _devices.length, itemBuilder: (_, i) { final d = _devices[i]; return Card(child: ListTile(leading: const Icon(Icons.smartphone_rounded, color: AdminColors.gold), title: Text('${d['full_name']} (${d['phone']})'), subtitle: Text('${d['device_name']} • IP: ${d['last_ip']}'), trailing: TextButton(onPressed: () async { await widget.api.updateUser(d['user_id'].toString(), {'resetDeviceLock': true, 'unlock': true}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Device Lock reset & Account unlocked!'))); }, child: const Text('Reset Lock')))); }),
+                  ListView.builder(padding: const EdgeInsets.all(14), itemCount: _logs.length, itemBuilder: (_, i) { final l = _logs[i]; return Card(child: ListTile(leading: const Icon(Icons.security_rounded, color: AdminColors.emerald), title: Text(l['action']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), subtitle: Text('${l['target_type']}: ${l['target_id']}\n${l['created_at']?.toString().split('.').first ?? ''}'))); }),
                 ],
               ),
       ),
@@ -585,11 +529,12 @@ class _DeviceAuditScreenState extends State<DeviceAuditScreen> {
   }
 }
 
-// Users Manager Tab: Tap ANY User -> Opens Full User History Screen! Also Edit User Phone/Password/PIN!
+// Users Manager Tab (Search + Filter Chips + Per-User Minus Balance Toggle & Limit + Full History!)
 class UsersManagerTab extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
-  const UsersManagerTab({super.key, required this.api, required this.state});
+  final String initialFilter;
+  const UsersManagerTab({super.key, required this.api, required this.state, this.initialFilter = 'ALL'});
 
   @override
   State<UsersManagerTab> createState() => _UsersManagerTabState();
@@ -598,18 +543,27 @@ class UsersManagerTab extends StatefulWidget {
 class _UsersManagerTabState extends State<UsersManagerTab> {
   List<dynamic> _users = [];
   bool _loading = true;
+  String _search = '';
+  String _filter = 'ALL';
 
   @override
   void initState() {
     super.initState();
+    _filter = widget.initialFilter;
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant UsersManagerTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialFilter != widget.initialFilter) {
+      setState(() => _filter = widget.initialFilter);
+    }
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      _users = await widget.api.getUsers();
-    } catch (_) {}
+    try { _users = await widget.api.getUsers(); } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -618,45 +572,66 @@ class _UsersManagerTabState extends State<UsersManagerTab> {
     final phoneCtrl = TextEditingController(text: u['phone']?.toString() ?? '');
     final passCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
+    bool allowMinus = u['allow_minus_balance'] == true;
+    final limitCtrl = TextEditingController(text: (toDoubleSafe(u['minus_limit_minor']) / 100).toStringAsFixed(0));
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('ইউজার এডিট: ${u['full_name']}'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder())),
-              const SizedBox(height: 8),
-              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number', border: OutlineInputBorder())),
-              const SizedBox(height: 8),
-              TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'নতুন পাসওয়ার্ড (বদলাতে চাইলে)', border: OutlineInputBorder())),
-              const SizedBox(height: 8),
-              TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'নতুন PIN (বদলাতে চাইলে)', border: OutlineInputBorder())),
-            ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('ইউজার এডিট: ${u['full_name']}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'নতুন পাসওয়ার্ড (বদলাতে চাইলে)', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'নতুন PIN (বদলাতে চাইলে)', border: OutlineInputBorder())),
+                const Divider(height: 20),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('মাইনাস ব্যালেন্স অনুমতি (Allow Minus)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                  subtitle: const Text('চালু থাকলে ব্যালেন্স ০ হলেও লেনদেন করতে পারবে'),
+                  value: allowMinus,
+                  onChanged: (v) => setS(() => allowMinus = v),
+                ),
+                if (allowMinus)
+                  TextField(
+                    controller: limitCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'সর্বোচ্চ মাইনাস লিমিট (৳) (০ = আনলিমিটেড)', border: OutlineInputBorder()),
+                  ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  await widget.api.updateUser(u['id'].toString(), {
+                    'fullName': nameCtrl.text.trim(),
+                    'phone': phoneCtrl.text.trim(),
+                    'allowMinusBalance': allowMinus,
+                    'minusLimitMinor': ((double.tryParse(limitCtrl.text.trim()) ?? 0) * 100).round(),
+                    if (passCtrl.text.isNotEmpty) 'newPassword': passCtrl.text,
+                    if (pinCtrl.text.trim().isNotEmpty) 'newPin': pinCtrl.text.trim(),
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _load();
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('User updated!'), backgroundColor: AdminColors.emerald));
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              try {
-                await widget.api.updateUser(u['id'].toString(), {
-                  'fullName': nameCtrl.text.trim(),
-                  'phone': phoneCtrl.text.trim(),
-                  if (passCtrl.text.isNotEmpty) 'newPassword': passCtrl.text,
-                  if (pinCtrl.text.trim().isNotEmpty) 'newPin': pinCtrl.text.trim(),
-                });
-                if (ctx.mounted) Navigator.pop(ctx);
-                _load();
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('User updated!'), backgroundColor: AdminColors.emerald));
-              } catch (e) {
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
   }
@@ -666,7 +641,9 @@ class _UsersManagerTabState extends State<UsersManagerTab> {
     final phone = TextEditingController();
     final pass = TextEditingController(text: 'User@123456');
     final pin = TextEditingController(text: '1234');
+    final limitCtrl = TextEditingController(text: '5000');
     String level = 'PREMIUM';
+    bool allowMinus = false;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -678,18 +655,15 @@ class _UsersManagerTabState extends State<UsersManagerTab> {
               children: [
                 TextField(controller: name, decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
-                TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number', border: OutlineInputBorder())),
+                TextField(controller: phone, keyboardType: TextInputType.phone, maxLength: 11, decoration: const InputDecoration(labelText: '১১ ডিজিট মোবাইল নম্বর', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: pass, decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: pin, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'PIN', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: level,
-                  decoration: const InputDecoration(labelText: 'Membership', border: OutlineInputBorder()),
-                  items: ['PREMIUM', 'PRO'].map((l) => DropdownMenuItem(value: l, child: Text(l))).toList(),
-                  onChanged: (v) => setS(() => level = v ?? 'PREMIUM'),
-                ),
+                DropdownButtonFormField<String>(value: level, decoration: const InputDecoration(labelText: 'Membership', border: OutlineInputBorder()), items: ['PREMIUM', 'PRO'].map((l) => DropdownMenuItem(value: l, child: Text(l))).toList(), onChanged: (v) => setS(() => level = v ?? 'PREMIUM')),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Allow Minus Balance'), value: allowMinus, onChanged: (v) => setS(() => allowMinus = v)),
+                if (allowMinus) TextField(controller: limitCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max Minus Limit (৳)', border: OutlineInputBorder())),
               ],
             ),
           ),
@@ -698,7 +672,15 @@ class _UsersManagerTabState extends State<UsersManagerTab> {
             ElevatedButton(
               onPressed: () async {
                 try {
-                  await widget.api.createUser({'fullName': name.text.trim(), 'phone': phone.text.trim(), 'password': pass.text, 'pin': pin.text.trim(), 'membershipLevel': level});
+                  await widget.api.createUser({
+                    'fullName': name.text.trim(),
+                    'phone': phone.text.trim(),
+                    'password': pass.text,
+                    'pin': pin.text.trim(),
+                    'membershipLevel': level,
+                    'allowMinusBalance': allowMinus,
+                    'minusLimitMinor': ((double.tryParse(limitCtrl.text.trim()) ?? 0) * 100).round(),
+                  });
                   if (ctx.mounted) Navigator.pop(ctx);
                   _load();
                 } catch (e) {
@@ -715,47 +697,109 @@ class _UsersManagerTabState extends State<UsersManagerTab> {
 
   @override
   Widget build(BuildContext context) {
+    final filtered = _users.where((raw) {
+      final u = Map<String, dynamic>.from(raw);
+      final q = _search.trim().toLowerCase();
+      if (q.isNotEmpty) {
+        final match = (u['full_name']?.toString().toLowerCase().contains(q) ?? false) || (u['phone']?.toString().toLowerCase().contains(q) ?? false);
+        if (!match) return false;
+      }
+      final bal = toIntSafe(u['balance_minor']);
+      if (_filter == 'PRO') return u['membership_level'] == 'PRO';
+      if (_filter == 'PREMIUM') return u['membership_level'] == 'PREMIUM';
+      if (_filter == 'MINUS') return bal < 0 || u['allow_minus_balance'] == true;
+      if (_filter == 'LOCKED') return u['locked_until'] != null;
+      if (_filter == 'SUSPENDED') return u['is_active'] == false;
+      return true;
+    }).toList();
+
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy, icon: const Icon(Icons.person_add_rounded), label: const Text('Add User', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: _addUserDialog),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView.builder(
-                padding: const EdgeInsets.all(14),
-                itemCount: _users.length,
-                itemBuilder: (_, i) {
-                  final u = Map<String, dynamic>.from(_users[i]);
-                  final isPro = u['membership_level'] == 'PRO';
-                  final locked = u['locked_until'] != null;
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    child: ListTile(
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => UserDetailHistoryScreen(api: widget.api, state: widget.state, userId: u['id'].toString(), userName: u['full_name']?.toString() ?? 'User'))),
-                      leading: CircleAvatar(backgroundColor: AdminColors.indigo, child: Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: AdminColors.gold, size: 20)),
-                      title: Text('${u['full_name']} (${u['phone'] ?? u['email']})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                      subtitle: Text('Balance: ${widget.state.bdt(u['balance_minor'])} • Coin: ${toIntSafe(u['coin_balance'])} • ${u['membership_level']}${locked ? " • LOCKED" : ""}\nহিস্টরি দেখতে ট্যাপ করুন'),
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (act) async {
-                          if (act == 'EDIT') { _editUserDialog(u); return; }
-                          if (act == 'PRO' || act == 'PREMIUM') await widget.api.updateUser(u['id'].toString(), {'membershipLevel': act});
-                          if (act == 'UNLOCK') await widget.api.updateUser(u['id'].toString(), {'unlock': true, 'resetDeviceLock': true, 'isActive': true});
-                          if (act == 'SUSPEND') await widget.api.updateUser(u['id'].toString(), {'isActive': u['is_active'] != true});
-                          _load();
-                        },
-                        itemBuilder: (_) => [
-                          const PopupMenuItem(value: 'EDIT', child: Text('Edit Phone / Password / PIN')),
-                          const PopupMenuItem(value: 'PRO', child: Text('Set Pro Membership')),
-                          const PopupMenuItem(value: 'PREMIUM', child: Text('Set Premium Membership')),
-                          const PopupMenuItem(value: 'UNLOCK', child: Text('Unlock / Reset Device Lock')),
-                          PopupMenuItem(value: 'SUSPEND', child: Text(u['is_active'] == true ? 'Suspend User' : 'Activate User')),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+            child: TextField(
+              onChanged: (v) => setState(() => _search = v),
+              decoration: InputDecoration(hintText: widget.state.t('নাম বা মোবাইল নম্বর খুঁজুন...', 'Search name or phone...'), prefixIcon: const Icon(Icons.search_rounded), isDense: true, filled: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none)),
             ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: ['ALL', 'PRO', 'PREMIUM', 'MINUS', 'LOCKED', 'SUSPENDED'].map((f) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: _filter == f,
+                    label: Text(f == 'MINUS' ? 'Minus / Due' : f, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    onSelected: (_) => setState(() => _filter = f),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : filtered.isEmpty
+                    ? const Center(child: Text('কোনো ইউজার পাওয়া যায়নি'))
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(14, 6, 14, 80),
+                          itemCount: filtered.length,
+                          itemBuilder: (_, i) {
+                            final u = Map<String, dynamic>.from(filtered[i]);
+                            final isPro = u['membership_level'] == 'PRO';
+                            final locked = u['locked_until'] != null;
+                            final balMinor = toIntSafe(u['balance_minor']);
+                            final allowMinus = u['allow_minus_balance'] == true;
+                            final minusLim = toIntSafe(u['minus_limit_minor']);
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: balMinor < 0 ? Colors.redAccent : AdminColors.cardBorder(context))),
+                              child: ListTile(
+                                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => UserDetailHistoryScreen(api: widget.api, state: widget.state, userId: u['id'].toString(), userName: u['full_name']?.toString() ?? 'User'))),
+                                leading: CircleAvatar(backgroundColor: balMinor < 0 ? Colors.redAccent : AdminColors.indigo, child: Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: AdminColors.gold, size: 20)),
+                                title: Text('${u['full_name']} (${u['phone'] ?? u['email']})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Balance: ${widget.state.bdt(balMinor)} • Coin: ${toIntSafe(u['coin_balance'])} • ${u['membership_level']}${locked ? " • LOCKED" : ""}',
+                                      style: TextStyle(color: balMinor < 0 ? Colors.redAccent : null, fontWeight: balMinor < 0 ? FontWeight.w800 : FontWeight.normal, fontSize: 12.5),
+                                    ),
+                                    if (allowMinus)
+                                      Text('মাইনাস অনুমতি: চালু (লিমিট: ${minusLim > 0 ? widget.state.bdt(minusLim) : "Unlimited"})', style: const TextStyle(color: Colors.amberAccent, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                  ],
+                                ),
+                                trailing: PopupMenuButton<String>(
+                                  onSelected: (act) async {
+                                    if (act == 'EDIT') { _editUserDialog(u); return; }
+                                    if (act == 'PRO' || act == 'PREMIUM') await widget.api.updateUser(u['id'].toString(), {'membershipLevel': act});
+                                    if (act == 'UNLOCK') await widget.api.updateUser(u['id'].toString(), {'unlock': true, 'resetDeviceLock': true, 'isActive': true});
+                                    if (act == 'SUSPEND') await widget.api.updateUser(u['id'].toString(), {'isActive': u['is_active'] != true});
+                                    _load();
+                                  },
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(value: 'EDIT', child: Text('Edit / Minus Limit / Password')),
+                                    const PopupMenuItem(value: 'PRO', child: Text('Set Pro Membership')),
+                                    const PopupMenuItem(value: 'PREMIUM', child: Text('Set Premium Membership')),
+                                    const PopupMenuItem(value: 'UNLOCK', child: Text('Unlock / Reset Device Lock')),
+                                    PopupMenuItem(value: 'SUSPEND', child: Text(u['is_active'] == true ? 'Suspend User' : 'Activate User')),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -792,11 +836,7 @@ class _UserDetailHistoryScreenState extends State<UserDetailHistoryScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      _data = await widget.api.getUserHistory(
-        widget.userId,
-        from: _dateRange != null ? _fmtDate(_dateRange!.start) : null,
-        to: _dateRange != null ? _fmtDate(_dateRange!.end) : null,
-      );
+      _data = await widget.api.getUserHistory(widget.userId, from: _dateRange != null ? _fmtDate(_dateRange!.start) : null, to: _dateRange != null ? _fmtDate(_dateRange!.end) : null);
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -805,33 +845,20 @@ class _UserDetailHistoryScreenState extends State<UserDetailHistoryScreen> {
   Widget build(BuildContext context) {
     final u = _data['user'] is Map ? Map<String, dynamic>.from(_data['user']) : {};
     final history = _data['history'] is List ? List<dynamic>.from(_data['history']) : [];
+    final bal = toIntSafe(u['balance_minor']);
     return Scaffold(
-      appBar: AppBar(
-        title: Text('${widget.userName} — History'),
-        backgroundColor: AdminColors.navy,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(tooltip: 'Date Filter', icon: Icon(Icons.date_range_rounded, color: _dateRange != null ? AdminColors.gold : null), onPressed: _pickDates),
-        ],
-      ),
+      appBar: AppBar(title: Text('${widget.userName} — History'), backgroundColor: AdminColors.navy, foregroundColor: Colors.white, actions: [IconButton(tooltip: 'Date Filter', icon: Icon(Icons.date_range_rounded, color: _dateRange != null ? AdminColors.gold : null), onPressed: _pickDates)]),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
                 if (_dateRange != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                    color: AdminColors.indigo.withAlpha(35),
-                    child: Row(children: [
-                      Expanded(child: Text('${_fmtDate(_dateRange!.start)} → ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
-                      TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear')),
-                    ]),
-                  ),
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), color: AdminColors.indigo.withAlpha(35), child: Row(children: [Expanded(child: Text('${_fmtDate(_dateRange!.start)} → ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))), TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear'))])),
                 Padding(
                   padding: const EdgeInsets.all(14),
                   child: Row(
                     children: [
-                      _miniBox('বর্তমান ব্যালেন্স', widget.state.bdt(u['balance_minor'] ?? 0), AdminColors.indigo),
+                      _miniBox(bal < 0 ? 'মাইনাস বাকি' : 'বর্তমান ব্যালেন্স', widget.state.bdt(bal), bal < 0 ? Colors.redAccent : AdminColors.indigo),
                       const SizedBox(width: 8),
                       _miniBox('মোট ব্যালেন্স অ্যাড', widget.state.bdt(_data['totalAddedMinor'] ?? 0), AdminColors.emerald),
                       const SizedBox(width: 8),
@@ -870,16 +897,10 @@ class _UserDetailHistoryScreenState extends State<UserDetailHistoryScreen> {
     );
   }
 
-  Widget _miniBox(String label, String val, Color c) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(color: c.withAlpha(36), borderRadius: BorderRadius.circular(12), border: Border.all(color: c)),
-          child: Column(children: [Text(label, style: const TextStyle(fontSize: 10.5), textAlign: TextAlign.center), const SizedBox(height: 4), FittedBox(child: Text(val, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)))]),
-        ),
-      );
+  Widget _miniBox(String label, String val, Color c) => Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: c.withAlpha(36), borderRadius: BorderRadius.circular(12), border: Border.all(color: c)), child: Column(children: [Text(label, style: const TextStyle(fontSize: 10.5), textAlign: TextAlign.center), const SizedBox(height: 4), FittedBox(child: Text(val, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)))])));
 }
 
-// Settings Tab: Auto-Lock PIN Timer + Coin Exchange Rate + Zero-Miss Telegram + Device Lock + Credentials
+// CLEANLY ORGANIZED 4-SECTION ADMIN SETTINGS TAB!
 class AdminSettingsTab extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -892,10 +913,15 @@ class AdminSettingsTab extends StatefulWidget {
 }
 
 class _AdminSettingsTabState extends State<AdminSettingsTab> {
+  final _brandNameCtrl = TextEditingController(text: 'AB Telecom');
+  final _brandLogoCtrl = TextEditingController();
   final _botTokenCtrl = TextEditingController();
   final _chatIdCtrl = TextEditingController();
   final _coinRateCtrl = TextEditingController(text: '1.0');
   final _minCoinsCtrl = TextEditingController(text: '50');
+  final _latestVerCtrl = TextEditingController(text: kAdminVersion);
+  final _userApkCtrl = TextEditingController();
+  final _adminApkCtrl = TextEditingController();
   bool _tgEnabled = false;
   bool _adminDeviceLock = false;
   bool _loading = true;
@@ -910,6 +936,9 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     try {
       final res = await Future.wait([widget.api.getSettings(), widget.api.getMe()]);
       final st = res[0];
+      final br = st['branding'] ?? {};
+      _brandNameCtrl.text = br['appName']?.toString() ?? 'AB Telecom';
+      _brandLogoCtrl.text = br['logoUrl']?.toString() ?? '';
       final notif = st['notifications'] ?? {};
       _tgEnabled = notif['telegramEnabled'] == true;
       _botTokenCtrl.text = notif['telegramBotToken']?.toString() ?? '';
@@ -917,9 +946,28 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       final coin = st['coin_settings'] ?? {};
       _coinRateCtrl.text = '${toDoubleSafe(coin['coinRateBdt'], 1.0)}';
       _minCoinsCtrl.text = '${toIntSafe(coin['minWithdrawCoins'], 50)}';
+      final upd = st['app_update'] ?? {};
+      _latestVerCtrl.text = upd['latestVersion']?.toString() ?? kAdminVersion;
+      _userApkCtrl.text = upd['userApkUrl']?.toString() ?? '';
+      _adminApkCtrl.text = upd['adminApkUrl']?.toString() ?? '';
       _adminDeviceLock = (res[1])['deviceLock'] == true;
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _exportBackup() async {
+    try {
+      final data = await widget.api.exportBackup();
+      final jsonStr = const JsonEncoder.withIndent('  ').convert(data);
+      await Clipboard.setData(ClipboardData(text: jsonStr));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('সম্পূর্ণ ডেটাবেস ব্যাকআপ JSON কপি হয়েছে! (${(jsonStr.length / 1024).toStringAsFixed(1)} KB)'), backgroundColor: AdminColors.emerald),
+        );
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    }
   }
 
   void _updateCredentialsDialog() {
@@ -968,134 +1016,194 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
-        // 1. Coin Exchange Rate Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        // SECTION 1: APP BRANDING & AUTO-UPDATE
+        _sectionCard(
+          icon: Icons.palette_rounded,
+          title: widget.state.t('১. ইউজার অ্যাপ ব্র্যান্ডিং ও আপডেট', '1. User App Branding & Updates'),
+          children: [
+            if (_brandLogoCtrl.text.trim().isNotEmpty)
+              Center(child: Padding(padding: const EdgeInsets.only(bottom: 10), child: ClipOval(child: SizedBox(width: 68, height: 68, child: buildAdminDynamicImage(_brandLogoCtrl.text, fit: BoxFit.cover))))),
+            TextField(controller: _brandNameCtrl, decoration: const InputDecoration(labelText: 'User App Name (যেমন: AB Telecom)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            Row(
               children: [
-                Row(children: [const Icon(Icons.monetization_on_rounded, color: AdminColors.gold), const SizedBox(width: 8), Text(widget.state.t('কয়েন এক্সচেঞ্জ রেট সেটিংস', 'Coin Exchange Rate'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))]),
-                const SizedBox(height: 10),
-                TextField(controller: _coinRateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '1 Coin = কত টাকা (৳)? (যেমন: 1.0 বা 0.5)', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _minCoinsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'সর্বনিম্ন উইথড্র কয়েন (যেমন: 50)', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
+                Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.photo_library_rounded, size: 17), label: const Text('গ্যালারি থেকে লোগো'), onPressed: () async { final u = await pickImageAsDataUri(ImageSource.gallery); if (u != null) setState(() => _brandLogoCtrl.text = u); })),
+                const SizedBox(width: 8),
+                OutlinedButton(onPressed: () => setState(() => _brandLogoCtrl.clear()), child: const Text('Reset Logo')),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: _brandLogoCtrl, decoration: const InputDecoration(labelText: 'অথবা Logo Image URL (ঐচ্ছিক)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AdminColors.brightBlue, foregroundColor: Colors.white),
+                onPressed: () async {
+                  await widget.api.updateSetting('branding', {'appName': _brandNameCtrl.text.trim(), 'logoUrl': _brandLogoCtrl.text.trim()});
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ইউজার অ্যাপের নাম ও লোগো আপডেট হয়েছে!'), backgroundColor: AdminColors.emerald));
+                },
+                child: const Text('Save App Name & Logo', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ),
+            const Divider(height: 24),
+            TextField(controller: _latestVerCtrl, decoration: const InputDecoration(labelText: 'Latest Release Version (e.g. 4.0.0)', border: OutlineInputBorder())),
+            const SizedBox(height: 8),
+            TextField(controller: _userApkCtrl, decoration: const InputDecoration(labelText: 'User APK Direct Download URL (GitHub Release)', border: OutlineInputBorder())),
+            const SizedBox(height: 8),
+            TextField(controller: _adminApkCtrl, decoration: const InputDecoration(labelText: 'Admin APK Direct Download URL (Optional)', border: OutlineInputBorder())),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
                   child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy),
                     onPressed: () async {
-                      await widget.api.updateSetting('coin_settings', {
-                        'coinRateBdt': double.tryParse(_coinRateCtrl.text.trim()) ?? 1.0,
-                        'minWithdrawCoins': int.tryParse(_minCoinsCtrl.text.trim()) ?? 50,
-                      });
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Coin Exchange Rate saved!'), backgroundColor: AdminColors.emerald));
+                      await widget.api.updateSetting('app_update', {'latestVersion': _latestVerCtrl.text.trim(), 'userApkUrl': _userApkCtrl.text.trim(), 'adminApkUrl': _adminApkCtrl.text.trim()});
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Update links saved!')));
                     },
-                    child: const Text('Save Coin Rate', style: TextStyle(fontWeight: FontWeight.w800)),
+                    child: const Text('Save Update Links'),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        // 2. PIN Auto-Lock Timer Card (Fixes instant lock!)
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [const Icon(Icons.timer_rounded, color: AdminColors.gold), const SizedBox(width: 8), Text(widget.state.t('অ্যাডমিন PIN অটো-লক টাইমার', 'Admin PIN Auto-Lock Timer'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))]),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    {'m': 0, 'l': 'অফ (Off)'},
-                    {'m': 5, 'l': '৫ মিনিট'},
-                    {'m': 15, 'l': '১৫ মিনিট'},
-                    {'m': 30, 'l': '৩০ মিনিট'},
-                  ].map((opt) {
-                    final m = opt['m'] as int;
-                    return ChoiceChip(
-                      selected: widget.state.autoLockMinutes == m,
-                      label: Text(opt['l'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      onSelected: (_) => widget.state.setAutoLockMinutes(m),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 8),
-                const Text('• Layer 1: Native Android System Bar Alert + Sound (Active)\n• Layer 2: Firebase High-Priority FCM (Ready with FCM_SERVER_KEY)\n• Layer 3: Backup Telegram Bot Alert (Configure below)', style: TextStyle(fontSize: 12.5)),
-                const SizedBox(height: 10),
+                const SizedBox(width: 8),
                 OutlinedButton.icon(
-                  icon: const Icon(Icons.notifications_active),
-                  label: const Text('ফোনে টেস্ট নোটিফিকেশন পাঠান'),
+                  icon: const Icon(Icons.system_update, size: 17),
+                  label: const Text('Check v$kAdminVersion'),
                   onPressed: () async {
-                    await NativeAdminNotifier.requestPermission();
-                    await NativeAdminNotifier.show('AB Telecom Admin Test 🔔', 'অভিনন্দন! আপনার ফোনের সিস্টেম নোটিফিকেশন চালু আছে।');
-                    SystemSound.play(SystemSoundType.alert);
+                    final gh = await widget.api.checkGithubRelease();
+                    final url = _adminApkCtrl.text.trim().isNotEmpty ? _adminApkCtrl.text.trim() : (gh?['html_url']?.toString() ?? '');
+                    if (url.isNotEmpty) { final u = Uri.tryParse(url); if (u != null) await launchUrl(u, mode: LaunchMode.externalApplication); }
+                    else if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('আপনি সর্বশেষ ভার্সন v$kAdminVersion ব্যবহার করছেন।')));
                   },
                 ),
-                ),
-                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Enable Telegram Backup Alert', style: TextStyle(fontWeight: FontWeight.w700)), value: _tgEnabled, onChanged: (v) => setState(() => _tgEnabled = v)),
-                TextField(controller: _botTokenCtrl, decoration: const InputDecoration(labelText: 'Telegram Bot Token (@BotFather)', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _chatIdCtrl, decoration: const InputDecoration(labelText: 'Your Telegram Chat ID (@userinfobot)', border: OutlineInputBorder())),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
-                        onPressed: () async {
-                          await widget.api.updateSetting('notifications', {'telegramEnabled': _tgEnabled, 'telegramBotToken': _botTokenCtrl.text.trim(), 'telegramChatId': _chatIdCtrl.text.trim(), 'fcmEnabled': true});
-                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Notification settings saved!')));
-                        },
-                        child: const Text('Save Alert'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          try {
-                            final msg = await widget.api.testTelegram(_botTokenCtrl.text, _chatIdCtrl.text);
-                            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AdminColors.emerald));
-                          } catch (e) {
-                            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-                          }
-                        },
-                        child: const Text('Test Telegram'),
-                      ),
-                    ),
-                  ],
-                ),
               ],
             ),
-          ),
+          ],
         ),
         const SizedBox(height: 12),
-        // 4. Security & Preferences
-        Card(
-          child: Column(
-            children: [
-              SwitchListTile(
-                secondary: const Icon(Icons.phonelink_lock_rounded, color: AdminColors.gold),
-                title: Text(widget.state.t('অ্যাডমিন ডিভাইস লক (শুধু এই ফোন)', 'Admin Single-Device Lock')),
-                value: _adminDeviceLock,
-                onChanged: (v) async { await widget.api.updateAdminSecurity(deviceLock: v); setState(() => _adminDeviceLock = v); },
+
+        // SECTION 2: OFFLINE & ZERO-MISS NOTIFICATIONS
+        _sectionCard(
+          icon: Icons.notifications_active_rounded,
+          title: widget.state.t('২. অফলাইন ও জিরো-মিস নোটিফিকেশন', '2. Offline & Zero-Miss Alerts'),
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('ব্যাকগ্রাউন্ড / অফলাইন অ্যালার্ট সার্ভিস', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('অ্যাপ বন্ধ থাকলেও ফোনে রিকোয়েস্টের নোটিফিকেশন আসবে'),
+              value: widget.state.bgAlertsEnabled,
+              onChanged: (v) async {
+                await widget.state.setBgAlertsEnabled(v);
+                if (v) {
+                  await NativeAdminNotifier.startBackgroundService(AdminApi.baseUrl, widget.api.token);
+                } else {
+                  await NativeAdminNotifier.stopBackgroundService();
+                }
+              },
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.notifications_active),
+              label: const Text('ফোনে টেস্ট নোটিফিকেশন পাঠান'),
+              onPressed: () async {
+                await NativeAdminNotifier.requestPermission();
+                await NativeAdminNotifier.show('AB Telecom Admin Test 🔔', 'অভিনন্দন! সাদা উজ্জ্বল আইকনসহ অফলাইন নোটিফিকেশন চালু আছে।');
+                SystemSound.play(SystemSoundType.alert);
+              },
+            ),
+            const Divider(height: 22),
+            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Telegram Backup Bot Alert', style: TextStyle(fontWeight: FontWeight.w700)), value: _tgEnabled, onChanged: (v) => setState(() => _tgEnabled = v)),
+            TextField(controller: _botTokenCtrl, decoration: const InputDecoration(labelText: 'Telegram Bot Token (@BotFather)', border: OutlineInputBorder())),
+            const SizedBox(height: 8),
+            TextField(controller: _chatIdCtrl, decoration: const InputDecoration(labelText: 'Telegram Chat ID (@userinfobot)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white), onPressed: () async { await widget.api.updateSetting('notifications', {'telegramEnabled': _tgEnabled, 'telegramBotToken': _botTokenCtrl.text.trim(), 'telegramChatId': _chatIdCtrl.text.trim(), 'fcmEnabled': true}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved!'))); }, child: const Text('Save Alert'))),
+                const SizedBox(width: 8),
+                Expanded(child: OutlinedButton(onPressed: () async { try { final msg = await widget.api.testTelegram(_botTokenCtrl.text, _chatIdCtrl.text); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AdminColors.emerald)); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red)); } }, child: const Text('Test Telegram'))),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // SECTION 3: COIN EXCHANGE RATE & DATABASE BACKUP
+        _sectionCard(
+          icon: Icons.monetization_on_rounded,
+          title: widget.state.t('৩. কয়েন রেট ও ডেটাবেস ব্যাকআপ', '3. Coin Rate & Data Backup'),
+          children: [
+            TextField(controller: _coinRateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '1 Coin = কত টাকা (৳)? (যেমন: 1.0 বা 0.5)', border: OutlineInputBorder())),
+            const SizedBox(height: 8),
+            TextField(controller: _minCoinsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'সর্বনিম্ন উইথড্র কয়েন (যেমন: 50)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy),
+                onPressed: () async {
+                  await widget.api.updateSetting('coin_settings', {'coinRateBdt': double.tryParse(_coinRateCtrl.text.trim()) ?? 1.0, 'minWithdrawCoins': int.tryParse(_minCoinsCtrl.text.trim()) ?? 50});
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Coin Rate saved!'), backgroundColor: AdminColors.emerald));
+                },
+                child: const Text('Save Coin Rate', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
-              ListTile(leading: const Icon(Icons.password_rounded, color: AdminColors.indigo), title: Text(widget.state.t('অ্যাডমিন নম্বর, পাসওয়ার্ড ও PIN বদলান', 'Change Admin Phone, Password & PIN')), trailing: const Icon(Icons.chevron_right), onTap: _updateCredentialsDialog),
-              ListTile(leading: const Icon(Icons.language_rounded, color: AdminColors.emerald), title: Text(widget.state.isBangla ? 'ভাষা: বাংলা (Switch to EN)' : 'Language: English (বাংলায় দেখুন)'), onTap: () => widget.state.toggleLanguage()),
-              ListTile(leading: Icon(widget.state.themeMode == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode, color: AdminColors.gold), title: Text(widget.state.themeMode == ThemeMode.dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'), onTap: () => widget.state.toggleTheme()),
-              ListTile(leading: const Icon(Icons.logout_rounded, color: Colors.redAccent), title: Text(widget.state.t('নিরাপদ লগআউট', 'Secure Logout'), style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800)), onTap: () async { await widget.api.logout(); widget.onLogout(); }),
-            ],
-          ),
+            ),
+            const Divider(height: 22),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(icon: const Icon(Icons.backup_rounded), label: const Text('One-Click ডেটাবেস ব্যাকআপ কপি করুন (JSON)'), onPressed: _exportBackup),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // SECTION 4: SECURITY, PIN LOCK & PREFERENCES
+        _sectionCard(
+          icon: Icons.security_rounded,
+          title: widget.state.t('৪. নিরাপত্তা, পিন লক ও লগইন', '4. Security, PIN Lock & Preferences'),
+          children: [
+            Text(widget.state.t('অ্যাডমিন PIN অটো-লক টাইমার', 'Admin PIN Auto-Lock Timer'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [{'m': 0, 'l': 'অফ (Off)'}, {'m': 5, 'l': '৫ মিনিট'}, {'m': 15, 'l': '১৫ মিনিট'}, {'m': 30, 'l': '৩০ মিনিট'}].map((opt) {
+                final m = opt['m'] as int;
+                return ChoiceChip(selected: widget.state.autoLockMinutes == m, label: Text(opt['l'] as String, style: const TextStyle(fontWeight: FontWeight.w700)), onSelected: (_) => widget.state.setAutoLockMinutes(m));
+              }).toList(),
+            ),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(icon: const Icon(Icons.lock_rounded, size: 17), label: const Text('এখনই লক করুন (Lock Now)'), onPressed: widget.onManualLock),
+            const Divider(height: 20),
+            SwitchListTile(contentPadding: EdgeInsets.zero, secondary: const Icon(Icons.phonelink_lock_rounded, color: AdminColors.gold), title: Text(widget.state.t('অ্যাডমিন ডিভাইস লক (শুধু এই ফোন)', 'Admin Single-Device Lock')), value: _adminDeviceLock, onChanged: (v) async { await widget.api.updateAdminSecurity(deviceLock: v); setState(() => _adminDeviceLock = v); }),
+            ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.password_rounded, color: AdminColors.indigo), title: Text(widget.state.t('অ্যাডমিন নম্বর, পাসওয়ার্ড ও PIN বদলান', 'Change Admin Phone, Password & PIN')), trailing: const Icon(Icons.chevron_right), onTap: _updateCredentialsDialog),
+            ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.language_rounded, color: AdminColors.emerald), title: Text(widget.state.isBangla ? 'ভাষা: বাংলা (Switch to EN)' : 'Language: English (বাংলায় দেখুন)'), onTap: () => widget.state.toggleLanguage()),
+            ListTile(contentPadding: EdgeInsets.zero, leading: Icon(widget.state.themeMode == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode, color: AdminColors.gold), title: Text(widget.state.themeMode == ThemeMode.dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'), onTap: () => widget.state.toggleTheme()),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.logout_rounded, color: Colors.redAccent),
+              title: Text(widget.state.t('নিরাপদ লগআউট', 'Secure Logout'), style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800)),
+              onTap: () async {
+                await NativeAdminNotifier.stopBackgroundService();
+                await widget.api.logout();
+                widget.onLogout();
+              },
+            ),
+          ],
         ),
       ],
+    );
+  }
+
+  Widget _sectionCard({required IconData icon, required String title, required List<Widget> children}) {
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: AdminColors.cardBorder(context))),
+      child: ExpansionTile(
+        initiallyExpanded: true,
+        leading: CircleAvatar(backgroundColor: AdminColors.brightBlue.withAlpha(32), child: Icon(icon, color: AdminColors.gold, size: 22)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        children: children,
+      ),
     );
   }
 }

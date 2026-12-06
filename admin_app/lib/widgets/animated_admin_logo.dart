@@ -102,7 +102,7 @@ class _AdminSplashScreenState extends State<AdminSplashScreen> {
       body: Container(
         width: double.infinity,
         decoration: const BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF050C1F), AdminColors.navy, Color(0xFF171C4B)]),
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF0A2E8A), AdminColors.brightBlue, Color(0xFF0096D6)]),
         ),
         child: const Column(
           mainAxisAlignment: MainAxisAlignment.center,

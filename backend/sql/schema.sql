@@ -1,4 +1,5 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE SEQUENCE IF NOT EXISTS order_no_seq START WITH 1001;
 
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -10,6 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
   role VARCHAR(20) NOT NULL DEFAULT 'USER',
   membership_level VARCHAR(20) NOT NULL DEFAULT 'PREMIUM',
   coin_balance INTEGER NOT NULL DEFAULT 0,
+  allow_minus_balance BOOLEAN NOT NULL DEFAULT FALSE,
+  minus_limit_minor BIGINT NOT NULL DEFAULT 0,
   device_lock BOOLEAN NOT NULL DEFAULT FALSE,
   two_step BOOLEAN NOT NULL DEFAULT FALSE,
   bound_device_id VARCHAR(128),
@@ -18,6 +21,9 @@ CREATE TABLE IF NOT EXISTS users (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_minus_balance BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS minus_limit_minor BIGINT NOT NULL DEFAULT 0;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_unique ON users(phone) WHERE phone IS NOT NULL;
 
@@ -51,21 +57,30 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 
 CREATE TABLE IF NOT EXISTS service_orders (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_no INTEGER DEFAULT nextval('order_no_seq'),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   order_type VARCHAR(30) NOT NULL,
   provider VARCHAR(60) NOT NULL DEFAULT '',
   target_phone VARCHAR(40) NOT NULL DEFAULT '',
   amount_minor BIGINT NOT NULL DEFAULT 0,
+  discount_minor BIGINT NOT NULL DEFAULT 0,
+  member_discount_minor BIGINT NOT NULL DEFAULT 0,
   commission_minor BIGINT NOT NULL DEFAULT 0,
   cost_minor BIGINT NOT NULL DEFAULT 0,
   coin_reward INTEGER NOT NULL DEFAULT 0,
   status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
   trnx_note TEXT NOT NULL DEFAULT '',
+  receipt_image TEXT NOT NULL DEFAULT '',
   meta_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   ledger_tx_id UUID REFERENCES ledger_transactions(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS order_no INTEGER DEFAULT nextval('order_no_seq');
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS discount_minor BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS member_discount_minor BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE service_orders ADD COLUMN IF NOT EXISTS receipt_image TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS add_balance_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -143,6 +158,8 @@ CREATE TABLE IF NOT EXISTS shop_products (
   name VARCHAR(200) NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   price_minor BIGINT NOT NULL,
+  discount_minor BIGINT NOT NULL DEFAULT 0,
+  sell_price_minor BIGINT,
   image_url TEXT NOT NULL DEFAULT '',
   stock INTEGER NOT NULL DEFAULT 10,
   coin_reward INTEGER NOT NULL DEFAULT 0,
@@ -151,6 +168,9 @@ CREATE TABLE IF NOT EXISTS shop_products (
 );
 
 ALTER TABLE shop_products ADD COLUMN IF NOT EXISTS coin_reward INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE shop_products ADD COLUMN IF NOT EXISTS discount_minor BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE shop_products ADD COLUMN IF NOT EXISTS sell_price_minor BIGINT;
+UPDATE shop_products SET sell_price_minor = GREATEST(100, price_minor - COALESCE(discount_minor, 0)) WHERE sell_price_minor IS NULL;
 
 CREATE TABLE IF NOT EXISTS membership_plans (
   code VARCHAR(20) PRIMARY KEY,

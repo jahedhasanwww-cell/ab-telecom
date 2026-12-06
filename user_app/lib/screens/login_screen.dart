@@ -40,14 +40,14 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    _loadHelpline();
+    _loadPublic();
   }
 
-  Future<void> _loadHelpline() async {
+  Future<void> _loadPublic() async {
     try {
       final pub = await widget.api.getPublicConfig();
-      if (pub['helpline'] is Map && mounted) {
-        widget.state.helpline = Map<String, dynamic>.from(pub['helpline']);
+      if (mounted) {
+        widget.state.updatePublic(pub);
         setState(() {});
       }
     } catch (_) {}
@@ -72,22 +72,23 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showForgotDialog() {
-    final c = TextEditingController(text: _phoneCtrl.text);
+    final c = TextEditingController(text: _phoneCtrl.text.replaceAll(RegExp(r'\D'), ''));
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
         title: Text(widget.state.t('পাসওয়ার্ড / PIN ভুলে গেছেন?', 'Forgot Password / PIN?')),
-        content: TextField(controller: c, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('আপনার মোবাইল নম্বর', 'Your Mobile Number'), border: const OutlineInputBorder())),
+        content: TextField(controller: c, keyboardType: TextInputType.phone, inputFormatters: phoneInputFormatters(), decoration: InputDecoration(labelText: widget.state.t('আপনার ১১ ডিজিটের মোবাইল নম্বর', 'Your 11-Digit Mobile Number'), border: const OutlineInputBorder())),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.state.t('বাতিল', 'Cancel'))),
           ElevatedButton(
             onPressed: () async {
+              if (!isValidElevenDigitPhone(c.text)) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন', 'Enter exact 11-digit number'))));
+                return;
+              }
               try {
                 final msg = await widget.api.forgotPin(c.text);
-                if (mounted) {
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                }
+                if (mounted) { Navigator.pop(context); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg))); }
               } catch (e) {
                 if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e))));
               }
@@ -111,14 +112,12 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(24, 62, 24, 54),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.deepNavy, AppColors.primaryBlue, AppColors.emerald]),
-                ),
+                decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [AppColors.deepNavy, AppColors.primaryBlue, AppColors.emerald])),
                 child: Column(
                   children: [
-                    const AnimatedUserLogo(size: 100),
+                    AnimatedUserLogo(size: 100, customLogoUrl: widget.state.brandLogoUrl),
                     const SizedBox(height: 16),
-                    const Text('AB Telecom', style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                    Text(widget.state.appName, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
                     const SizedBox(height: 4),
                     Text(widget.state.t('নিরাপদ রিচার্জ, বিকাশ/নগদ ও ডিজিটাল শপ', 'Smart Recharge, bKash/Nagad & Digital Shop'), style: TextStyle(color: Colors.white.withAlpha(215), fontSize: 12.5)),
                   ],
@@ -133,45 +132,24 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(
                     controller: _phoneCtrl,
                     keyboardType: TextInputType.phone,
-                    decoration: InputDecoration(
-                      labelText: widget.state.t('মোবাইল নম্বর', 'Mobile number'),
-                      hintText: '01700000000',
-                      prefixIcon: const Icon(Icons.phone_in_talk_rounded, color: AppColors.primaryBlue),
-                      filled: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
+                    inputFormatters: phoneInputFormatters(),
+                    decoration: InputDecoration(labelText: widget.state.t('মোবাইল নম্বর (১১ ডিজিট)', 'Mobile number (11 digits)'), hintText: '01700000000', prefixIcon: const Icon(Icons.phone_in_talk_rounded, color: AppColors.primaryBlue), filled: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
                   ),
                   const SizedBox(height: 14),
                   TextField(
                     controller: _passCtrl,
                     obscureText: _obscure,
-                    decoration: InputDecoration(
-                      labelText: widget.state.t('পাসওয়ার্ড', 'Password'),
-                      prefixIcon: const Icon(Icons.lock_rounded, color: AppColors.primaryBlue),
-                      suffixIcon: IconButton(icon: Icon(_obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded), onPressed: () => setState(() => _obscure = !_obscure)),
-                      filled: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
+                    decoration: InputDecoration(labelText: widget.state.t('পাসওয়ার্ড', 'Password'), prefixIcon: const Icon(Icons.lock_rounded, color: AppColors.primaryBlue), suffixIcon: IconButton(icon: Icon(_obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded), onPressed: () => setState(() => _obscure = !_obscure)), filled: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
                   ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(onPressed: _showForgotDialog, child: Text(widget.state.t('পাসওয়ার্ড/পিন ভুলে গেছেন?', 'Forgot password/pin ?'))),
-                  ),
+                  Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _showForgotDialog, child: Text(widget.state.t('পাসওয়ার্ড/পিন ভুলে গেছেন?', 'Forgot password/pin ?')))),
                   if (_error != null)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: Colors.red.withAlpha(24), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.red.withAlpha(90))),
-                      child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
-                    ),
+                    Container(margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.red.withAlpha(24), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.red.withAlpha(90))), child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13))),
                   SizedBox(
                     height: 52,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)), elevation: 3),
                       onPressed: _loading ? null : _login,
-                      child: _loading
-                          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                          : Text(widget.state.t('লগইন করুন', 'Login'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      child: _loading ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)) : Text(widget.state.t('লগইন করুন', 'Login'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
                   ),
                   const SizedBox(height: 14),
@@ -186,13 +164,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
                   const SizedBox(height: 26),
-                  Row(
-                    children: [
-                      const Expanded(child: Divider()),
-                      Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(widget.state.t('হেল্পলাইন', 'Helpline'), style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.w600))),
-                      const Expanded(child: Divider()),
-                    ],
-                  ),
+                  Row(children: [const Expanded(child: Divider()), Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(widget.state.t('হেল্পলাইন', 'Helpline'), style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.w600))), const Expanded(child: Divider())]),
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -221,19 +193,8 @@ class _LoginScreenState extends State<LoginScreen> {
         borderRadius: BorderRadius.circular(14),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.grey.withAlpha(55)),
-            boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 8, offset: const Offset(0, 3))],
-          ),
-          child: Column(
-            children: [
-              Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: color.withAlpha(28), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color, size: 22)),
-              const SizedBox(height: 6),
-              Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
-            ],
-          ),
+          decoration: BoxDecoration(color: AppColors.cardBg(context), borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.cardBorder(context)), boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 8, offset: const Offset(0, 3))]),
+          child: Column(children: [Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: color.withAlpha(28), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color, size: 22)), const SizedBox(height: 6), Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis)]),
         ),
       ),
     );
@@ -259,13 +220,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
   String? _err;
 
   Future<void> _submit() async {
+    if (!isValidElevenDigitPhone(_phone.text)) {
+      setState(() => _err = widget.state.t('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)', 'Enter exact 11-digit mobile number'));
+      return;
+    }
     setState(() { _loading = true; _err = null; });
     try {
       await widget.api.register(fullName: _name.text, phone: _phone.text, password: _pass.text, pin: _pin.text);
-      if (mounted) {
-        Navigator.pop(context);
-        widget.onSignedUp();
-      }
+      if (mounted) { Navigator.pop(context); widget.onSignedUp(); }
     } catch (e) {
       setState(() => _err = widget.api.extractError(e));
     } finally {
@@ -280,11 +242,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          const Center(child: AnimatedUserLogo(size: 84, continuousShimmer: false)),
+          Center(child: AnimatedUserLogo(size: 84, continuousShimmer: false, customLogoUrl: widget.state.brandLogoUrl)),
           const SizedBox(height: 20),
           TextField(controller: _name, decoration: InputDecoration(labelText: widget.state.t('পূর্ণ নাম', 'Full Name'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
           const SizedBox(height: 12),
-          TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('মোবাইল নম্বর', 'Mobile Number'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          TextField(controller: _phone, keyboardType: TextInputType.phone, inputFormatters: phoneInputFormatters(), decoration: InputDecoration(labelText: widget.state.t('মোবাইল নম্বর (১১ ডিজিট)', 'Mobile Number (11 digits)'), hintText: '01XXXXXXXXX', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
           const SizedBox(height: 12),
           TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: widget.state.t('পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)', 'Password (min 6 chars)'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
           const SizedBox(height: 12),

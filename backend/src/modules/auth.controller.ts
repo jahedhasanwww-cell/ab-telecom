@@ -18,10 +18,9 @@ export class AuthController {
     const accessSecret = this.config.get<string>('JWT_ACCESS_SECRET') || 'ab_telecom_default_access_secret';
     const refreshSecret = this.config.get<string>('JWT_REFRESH_SECRET') || 'ab_telecom_default_refresh_secret';
     const payload = { sub: user.id, role: user.role, phone: user.phone || '', email: user.email || '' };
-    const expiresIn = user.role === 'ADMIN' ? '12h' : '24h';
     return {
-      accessToken: jwt.sign(payload, accessSecret, { expiresIn }),
-      refreshToken: jwt.sign(payload, refreshSecret, { expiresIn: '30d' }),
+      accessToken: jwt.sign(payload, accessSecret, { expiresIn: '30d' }),
+      refreshToken: jwt.sign(payload, refreshSecret, { expiresIn: '60d' }),
     };
   }
 
@@ -42,17 +41,13 @@ export class AuthController {
       `SELECT * FROM users WHERE LOWER(COALESCE(email,'')) = LOWER($1) OR phone = $1 LIMIT 1`,
       [identifier],
     );
-    if (res.rowCount === 0) {
-      throw new UnauthorizedException('ভুল মোবাইল নম্বর বা পাসওয়ার্ড');
-    }
+    if (res.rowCount === 0) throw new UnauthorizedException('ভুল মোবাইল নম্বর বা পাসওয়ার্ড');
     const user = res.rows[0];
 
     if (requireAdmin && user.role !== 'ADMIN') {
       throw new ForbiddenException('শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে এখানে লগইন করা যাবে।');
     }
-    if (!user.is_active) {
-      throw new ForbiddenException('আপনার অ্যাকাউন্টটি সাময়িকভাবে বন্ধ আছে। হেল্পলাইনে যোগাযোগ করুন।');
-    }
+    if (!user.is_active) throw new ForbiddenException('আপনার অ্যাকাউন্টটি সাময়িকভাবে বন্ধ আছে। হেল্পলাইনে যোগাযোগ করুন।');
     if (user.locked_until && new Date(user.locked_until) > new Date()) {
       throw new ForbiddenException('৫ বার ভুল পাসওয়ার্ডের কারণে অ্যাকাউন্টটি লক হয়েছে।');
     }
@@ -96,6 +91,8 @@ export class AuthController {
         role: user.role,
         membershipLevel: user.membership_level,
         coinBalance: Number(user.coin_balance || 0),
+        allowMinusBalance: user.allow_minus_balance === true,
+        minusLimitMinor: Number(user.minus_limit_minor || 0),
         deviceLock: user.device_lock,
         twoStep: user.two_step,
       },
@@ -110,14 +107,13 @@ export class AuthController {
     const pin = String(body.pin || '1234').trim();
     const email = body.email ? String(body.email).trim().toLowerCase() : `${phone}@abtelecom.app`;
 
-    if (!fullName || phone.length < 10 || password.length < 6 || pin.length < 4) {
-      throw new BadRequestException('সঠিক নাম, মোবাইল নম্বর, কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড এবং ৪ ডিজিটের PIN দিন');
+    if (!/^\d{11}$/.test(phone)) throw new BadRequestException('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)');
+    if (!fullName || password.length < 6 || pin.length < 4) {
+      throw new BadRequestException('সঠিক নাম, কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড এবং ৪ ডিজিটের PIN দিন');
     }
 
     const exists = await this.db.query(`SELECT id FROM users WHERE phone = $1 OR LOWER(email) = LOWER($2) LIMIT 1`, [phone, email]);
-    if (exists.rowCount > 0) {
-      throw new BadRequestException('এই মোবাইল নম্বর বা ইমেইল দিয়ে আগেই অ্যাকাউন্ট আছে');
-    }
+    if (exists.rowCount > 0) throw new BadRequestException('এই মোবাইল নম্বর বা ইমেইল দিয়ে আগেই অ্যাকাউন্ট আছে');
 
     const passwordHash = await bcrypt.hash(password, 10);
     const pinHash = await bcrypt.hash(pin, 10);
@@ -143,6 +139,8 @@ export class AuthController {
         role: user.role,
         membershipLevel: user.membership_level,
         coinBalance: 0,
+        allowMinusBalance: false,
+        minusLimitMinor: 0,
         deviceLock: false,
         twoStep: false,
       },
@@ -152,7 +150,7 @@ export class AuthController {
   @Post('forgot-pin')
   async forgotPin(@Body() body: any) {
     const phone = String(body.phone || '').trim();
-    if (!phone) throw new BadRequestException('মোবাইল নম্বর দিন');
+    if (!/^\d{11}$/.test(phone)) throw new BadRequestException('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন');
     await this.db.query(
       `INSERT INTO audit_logs (action, target_type, target_id, details_json)
        VALUES ('FORGOT_PIN_REQUEST', 'USER_PHONE', $1, '{"note":"User requested password/pin recovery"}'::jsonb)`,
@@ -177,10 +175,10 @@ export class AuthController {
   @Get('me')
   async me(@Req() req: any) {
     const res = await this.db.query(
-      `SELECT u.id, u.full_name, u.phone, u.email, u.role, u.membership_level, u.coin_balance, u.device_lock, u.two_step,
+      `SELECT u.id, u.full_name, u.phone, u.email, u.role, u.membership_level, u.coin_balance,
+              u.allow_minus_balance, u.minus_limit_minor, u.device_lock, u.two_step,
               COALESCE(a.balance_minor, 0) AS balance_minor
-       FROM users u
-       LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'
+       FROM users u LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'
        WHERE u.id = $1`,
       [req.user.sub],
     );
@@ -195,6 +193,8 @@ export class AuthController {
       membershipLevel: u.membership_level,
       coinBalance: Number(u.coin_balance || 0),
       balanceMinor: Number(u.balance_minor || 0),
+      allowMinusBalance: u.allow_minus_balance === true,
+      minusLimitMinor: Number(u.minus_limit_minor || 0),
       deviceLock: u.device_lock,
       twoStep: u.two_step,
     };
@@ -219,18 +219,9 @@ export class AuthController {
   async updateSecurity(@Req() req: any, @Body() body: any) {
     const updates: string[] = [];
     const params: any[] = [];
-    if (typeof body.deviceLock === 'boolean') {
-      params.push(body.deviceLock);
-      updates.push(`device_lock = $${params.length}`);
-    }
-    if (typeof body.twoStep === 'boolean') {
-      params.push(body.twoStep);
-      updates.push(`two_step = $${params.length}`);
-    }
-    if (body.deviceId) {
-      params.push(String(body.deviceId));
-      updates.push(`bound_device_id = $${params.length}`);
-    }
+    if (typeof body.deviceLock === 'boolean') { params.push(body.deviceLock); updates.push(`device_lock = $${params.length}`); }
+    if (typeof body.twoStep === 'boolean') { params.push(body.twoStep); updates.push(`two_step = $${params.length}`); }
+    if (body.deviceId) { params.push(String(body.deviceId)); updates.push(`bound_device_id = $${params.length}`); }
     if (updates.length > 0) {
       params.push(req.user.sub);
       await this.db.query(`UPDATE users SET ${updates.join(', ')} WHERE id = $${params.length}`, params);

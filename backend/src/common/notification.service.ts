@@ -17,6 +17,7 @@ export class NotificationService {
         `INSERT INTO user_notifications (user_id, title, body, category, is_read) VALUES ($1,$2,$3,$4,FALSE)`,
         [userId, title, body, category],
       );
+      await this.sendFcmPushToUser(userId, title, body, { category });
     } catch (err) {
       this.logger.warn(`notifyUser error: ${(err as any)?.message}`);
     }
@@ -47,7 +48,7 @@ export class NotificationService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: '✅ AB Telecom Zero-Miss Alert সফলভাবে যুক্ত হয়েছে! প্রতিটি নতুন রিকোয়েস্টের নোটিফিকেশন সাথে সাথে এখানে আসবে।',
+          text: '✅ AB Telecom v4 Zero-Miss Alert সফলভাবে যুক্ত হয়েছে! প্রতিটি নতুন রিকোয়েস্টের নোটিফিকেশন সাথে সাথে এখানে আসবে।',
         }),
       });
       const json: any = await resp.json();
@@ -83,6 +84,32 @@ export class NotificationService {
     }
   }
 
+  private async sendFcmPushToUser(userId: string, title: string, body: string, data: Record<string, any>): Promise<void> {
+    try {
+      const serverKey = this.config.get<string>('FCM_SERVER_KEY') || '';
+      if (!serverKey) return;
+      const tokensRes = await this.db.query(
+        `SELECT DISTINCT fcm_token FROM user_devices WHERE user_id = $1 AND fcm_token <> ''`,
+        [userId],
+      );
+      const tokens = tokensRes.rows.map((r) => r.fcm_token).filter(Boolean);
+      if (tokens.length === 0) return;
+
+      await fetch('https://fcm.googleapis.com/fcm/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `key=${serverKey}` },
+        body: JSON.stringify({
+          registration_ids: tokens,
+          priority: 'high',
+          notification: { title, body, sound: 'default', android_channel_id: 'ab_telecom_alerts_v4' },
+          data,
+        }),
+      });
+    } catch (err) {
+      this.logger.warn(`User FCM error: ${(err as any)?.message}`);
+    }
+  }
+
   private async sendFcmPushToAdmins(title: string, body: string, data: Record<string, any>): Promise<void> {
     try {
       const serverKey = this.config.get<string>('FCM_SERVER_KEY') || '';
@@ -99,12 +126,12 @@ export class NotificationService {
         body: JSON.stringify({
           registration_ids: tokens,
           priority: 'high',
-          notification: { title: `AB Telecom: ${title}`, body, sound: 'default', android_channel_id: 'ab_telecom_urgent_orders' },
+          notification: { title: `AB Telecom: ${title}`, body, sound: 'default', android_channel_id: 'ab_telecom_alerts_v4' },
           data: { type: data.type, provider: data.provider, targetPhone: data.targetPhone, amountMinor: String(data.amountMinor) },
         }),
       });
     } catch (err) {
-      this.logger.warn(`FCM push error: ${(err as any)?.message}`);
+      this.logger.warn(`Admin FCM error: ${(err as any)?.message}`);
     }
   }
 }

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import '../core/admin_api.dart';
 import '../core/admin_state.dart';
+import '../widgets/admin_brand_badges.dart';
 
 class ServiceControlScreen extends StatefulWidget {
   final AdminApi api;
@@ -24,9 +26,7 @@ class _ServiceControlScreenState extends State<ServiceControlScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      _services = await widget.api.getServices();
-    } catch (_) {}
+    try { _services = await widget.api.getServices(); } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -139,9 +139,7 @@ class _OfferManagerScreenState extends State<OfferManagerScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      _operators = await widget.api.getOperators();
-    } catch (_) {}
+    try { _operators = await widget.api.getOperators(); } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -162,7 +160,15 @@ class _OfferManagerScreenState extends State<OfferManagerScreen> {
               children: [
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Operator Name (e.g. Robi)', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
-                TextField(controller: logoCtrl, decoration: const InputDecoration(labelText: 'Logo Image URL (optional)', border: OutlineInputBorder())),
+                if (logoCtrl.text.trim().isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(height: 54, width: 54, child: buildAdminDynamicImage(logoCtrl.text, fit: BoxFit.contain)))),
+                Row(
+                  children: [
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.photo_library_rounded, size: 17), label: const Text('গ্যালারি থেকে লোগো'), onPressed: () async { final dataUri = await pickImageAsDataUri(ImageSource.gallery); if (dataUri != null) setS(() => logoCtrl.text = dataUri); })),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: logoCtrl, decoration: const InputDecoration(labelText: 'অথবা Logo URL', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
                 TextField(controller: colorCtrl, decoration: const InputDecoration(labelText: 'Brand Hex Color (e.g. #E31837)', border: OutlineInputBorder())),
                 SwitchListTile(title: const Text('Active'), value: active, onChanged: (v) => setS(() => active = v)),
@@ -170,24 +176,12 @@ class _OfferManagerScreenState extends State<OfferManagerScreen> {
             ),
           ),
           actions: [
-            if (existing != null)
-              TextButton(
-                onPressed: () async {
-                  await widget.api.deleteOperator(existing['id'].toString());
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _load();
-                },
-                child: const Text('Delete', style: TextStyle(color: Colors.red)),
-              ),
+            if (existing != null) TextButton(onPressed: () async { await widget.api.deleteOperator(existing['id'].toString()); if (ctx.mounted) Navigator.pop(ctx); _load(); }, child: const Text('Delete', style: TextStyle(color: Colors.red))),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
                 final payload = {'name': nameCtrl.text.trim(), 'logoUrl': logoCtrl.text.trim(), 'brandColor': colorCtrl.text.trim(), 'isActive': active};
-                if (existing == null) {
-                  await widget.api.createOperator(payload);
-                } else {
-                  await widget.api.updateOperator(existing['id'].toString(), payload);
-                }
+                if (existing == null) { await widget.api.createOperator(payload); } else { await widget.api.updateOperator(existing['id'].toString(), payload); }
                 if (ctx.mounted) Navigator.pop(ctx);
                 _load();
               },
@@ -214,6 +208,7 @@ class _OfferManagerScreenState extends State<OfferManagerScreen> {
                 itemCount: _operators.length,
                 itemBuilder: (_, i) {
                   final op = Map<String, dynamic>.from(_operators[i]);
+                  final opName = op['name']?.toString() ?? 'OP';
                   return Card(
                     child: InkWell(
                       borderRadius: BorderRadius.circular(14),
@@ -224,9 +219,9 @@ class _OfferManagerScreenState extends State<OfferManagerScreen> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Row(mainAxisAlignment: MainAxisAlignment.end, children: [InkWell(onTap: () => _operatorDialog(existing: op), child: const Icon(Icons.edit_rounded, size: 18, color: AdminColors.gold))]),
-                            const Icon(Icons.sim_card_rounded, size: 34, color: AdminColors.indigo),
+                            AdminProviderBadge(provider: opName, orderType: 'OFFER', size: 46),
                             const SizedBox(height: 8),
-                            Text(op['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                            Text(opName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                             Text(op['is_active'] == true ? 'Active • Tap for Offers' : 'Deactive', style: TextStyle(fontSize: 11, color: op['is_active'] == true ? AdminColors.emerald : Colors.red)),
                           ],
                         ),
@@ -262,9 +257,7 @@ class _OperatorOffersAdminScreenState extends State<OperatorOffersAdminScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      _offers = await widget.api.getOffers(operatorId: widget.operatorItem['id'].toString());
-    } catch (_) {}
+    try { _offers = await widget.api.getOffers(operatorId: widget.operatorItem['id'].toString()); } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -289,18 +282,13 @@ class _OperatorOffersAdminScreenState extends State<OperatorOffersAdminScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<String>(
-                  value: type,
-                  decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder()),
-                  items: validTypes.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-                  onChanged: (v) => setS(() => type = v ?? 'Internet'),
-                ),
+                DropdownButtonFormField<String>(value: type, decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder()), items: validTypes.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setS(() => type = v ?? 'Internet')),
                 const SizedBox(height: 8),
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Offer Name (e.g. রবি ৫০ জিবি ৩০ দিন)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Regular Price (৳)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
-                TextField(controller: discCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Discount (৳)', border: OutlineInputBorder())),
+                TextField(controller: discCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Offer Discount (৳)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: coinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Coin Reward (কত কয়েন পাবে)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
@@ -318,24 +306,9 @@ class _OperatorOffersAdminScreenState extends State<OperatorOffersAdminScreen> {
               onPressed: () async {
                 final price = ((double.tryParse(priceCtrl.text.trim()) ?? 0) * 100).round();
                 final disc = ((double.tryParse(discCtrl.text.trim()) ?? 0) * 100).round();
-                final payload = {
-                  'operatorId': widget.operatorItem['id'],
-                  'offerType': type,
-                  'name': nameCtrl.text.trim(),
-                  'priceMinor': price,
-                  'discountMinor': disc,
-                  'coinReward': int.tryParse(coinCtrl.text.trim()) ?? 0,
-                  'validityDays': int.tryParse(daysCtrl.text.trim()) ?? 30,
-                  'description': descCtrl.text.trim(),
-                  'isTop': isTop,
-                  'isActive': isActive,
-                };
+                final payload = {'operatorId': widget.operatorItem['id'], 'offerType': type, 'name': nameCtrl.text.trim(), 'priceMinor': price, 'discountMinor': disc, 'coinReward': int.tryParse(coinCtrl.text.trim()) ?? 0, 'validityDays': int.tryParse(daysCtrl.text.trim()) ?? 30, 'description': descCtrl.text.trim(), 'isTop': isTop, 'isActive': isActive};
                 try {
-                  if (existing == null) {
-                    await widget.api.createOffer(payload);
-                  } else {
-                    await widget.api.updateOffer(existing['id'].toString(), payload);
-                  }
+                  if (existing == null) { await widget.api.createOffer(payload); } else { await widget.api.updateOffer(existing['id'].toString(), payload); }
                   if (ctx.mounted) Navigator.pop(ctx);
                   _load();
                 } catch (e) {
@@ -370,7 +343,7 @@ class _OperatorOffersAdminScreenState extends State<OperatorOffersAdminScreen> {
                         margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
                           title: Text(f['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
-                          subtitle: Text('${f['offer_type']} • Price: ${widget.state.bdt(f['price_minor'])} • Sell: ${widget.state.bdt(f['sell_price_minor'])} • Coin: ${toIntSafe(f['coin_reward'])}'),
+                          subtitle: Text('${f['offer_type']} • Reg: ${widget.state.bdt(f['price_minor'])} • Disc: ${widget.state.bdt(f['discount_minor'])} • Sell: ${widget.state.bdt(f['sell_price_minor'])} • Coin: ${toIntSafe(f['coin_reward'])}'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -388,7 +361,7 @@ class _OperatorOffersAdminScreenState extends State<OperatorOffersAdminScreen> {
   }
 }
 
-// 3. My Shop Manager (FIXED EDIT PRODUCT + COIN REWARD!)
+// 3. My Shop Manager (Regular Price + DISCOUNT + Coin Reward + Gallery/Camera Photo Upload!)
 class ShopManagerScreen extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -410,9 +383,7 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    try {
-      _products = await widget.api.getProducts();
-    } catch (_) {}
+    try { _products = await widget.api.getProducts(); } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
@@ -420,6 +391,7 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
     final nameCtrl = TextEditingController(text: item?['name']?.toString() ?? '');
     final descCtrl = TextEditingController(text: item?['description']?.toString() ?? '');
     final priceCtrl = TextEditingController(text: item != null ? (toDoubleSafe(item['price_minor']) / 100).toStringAsFixed(0) : '');
+    final discCtrl = TextEditingController(text: item != null ? (toDoubleSafe(item['discount_minor']) / 100).toStringAsFixed(0) : '0');
     final imgCtrl = TextEditingController(text: item?['image_url']?.toString() ?? '');
     final stockCtrl = TextEditingController(text: '${toIntSafe(item?['stock'], 10)}');
     final coinCtrl = TextEditingController(text: '${toIntSafe(item?['coin_reward'])}');
@@ -434,15 +406,27 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (imgCtrl.text.trim().isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(bottom: 10), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: SizedBox(height: 110, width: double.infinity, child: buildAdminDynamicImage(imgCtrl.text, fit: BoxFit.cover)))),
+                Row(
+                  children: [
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.photo_library_rounded, size: 17), label: const Text('গ্যালারি'), onPressed: () async { final u = await pickImageAsDataUri(ImageSource.gallery); if (u != null) setS(() => imgCtrl.text = u); })),
+                    const SizedBox(width: 8),
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.camera_alt_rounded, size: 17), label: const Text('ক্যামেরা'), onPressed: () async { final u = await pickImageAsDataUri(ImageSource.camera); if (u != null) setS(() => imgCtrl.text = u); })),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Product Name', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
-                TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price (৳)', border: OutlineInputBorder())),
+                TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Regular Price (৳)', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                TextField(controller: discCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Product Discount (৳)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: stockCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Stock Quantity', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: coinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Coin Reward (কত কয়েন পাবে)', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
-                TextField(controller: imgCtrl, decoration: const InputDecoration(labelText: 'Photo Image URL', border: OutlineInputBorder())),
+                TextField(controller: imgCtrl, decoration: const InputDecoration(labelText: 'অথবা Image URL', border: OutlineInputBorder())),
                 const SizedBox(height: 8),
                 TextField(controller: descCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Details / Description', border: OutlineInputBorder())),
                 SwitchListTile(title: const Text('Active'), value: active, onChanged: (v) => setS(() => active = v)),
@@ -457,17 +441,14 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
                   'name': nameCtrl.text.trim(),
                   'description': descCtrl.text.trim(),
                   'priceMinor': ((double.tryParse(priceCtrl.text.trim()) ?? 0) * 100).round(),
+                  'discountMinor': ((double.tryParse(discCtrl.text.trim()) ?? 0) * 100).round(),
                   'imageUrl': imgCtrl.text.trim(),
                   'stock': int.tryParse(stockCtrl.text.trim()) ?? 10,
                   'coinReward': int.tryParse(coinCtrl.text.trim()) ?? 0,
                   'isActive': active,
                 };
                 try {
-                  if (item == null) {
-                    await widget.api.createProduct(data);
-                  } else {
-                    await widget.api.updateProduct(item['id'].toString(), data);
-                  }
+                  if (item == null) { await widget.api.createProduct(data); } else { await widget.api.updateProduct(item['id'].toString(), data); }
                   if (ctx.mounted) Navigator.pop(ctx);
                   _load();
                 } catch (e) {
@@ -498,12 +479,13 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
                     itemCount: _products.length,
                     itemBuilder: (_, i) {
                       final p = Map<String, dynamic>.from(_products[i]);
+                      final img = p['image_url']?.toString() ?? '';
                       return Card(
                         margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
-                          leading: const CircleAvatar(backgroundColor: AdminColors.indigo, child: Icon(Icons.shopping_bag, color: Colors.white)),
+                          leading: ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 46, height: 46, child: img.isNotEmpty ? buildAdminDynamicImage(img, fit: BoxFit.cover) : const AdminProviderBadge(provider: 'My Shop', orderType: 'SHOP', size: 46))),
                           title: Text(p['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
-                          subtitle: Text('${widget.state.bdt(p['price_minor'])} • Stock: ${toIntSafe(p['stock'])} • Coin: ${toIntSafe(p['coin_reward'])}'),
+                          subtitle: Text('Reg: ${widget.state.bdt(p['price_minor'])} • Disc: ${widget.state.bdt(p['discount_minor'])} • Sell: ${widget.state.bdt(p['sell_price_minor'] ?? p['price_minor'])}\nStock: ${toIntSafe(p['stock'])} • Coin: ${toIntSafe(p['coin_reward'])}'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -520,11 +502,7 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
   }
 }
 
-// 4. Orders & History:
-// - 3 Action Buttons: Approve, Processing, Cancel
-// - Re-open Cancelled -> Success button!
-// - BALANCE_ADD filter + Date Range Filter
-// - Separate One-Tap Copy chips for Number and Amount!
+// 4. Orders & History (Brand Logos, Full Discount Breakdown, Camera/Gallery Receipt Upload on Approve, 3 Buttons, Bidirectional Complete <-> Cancel!)
 class OrdersManagerScreen extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -553,90 +531,95 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
   String _fmtDate(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<void> _pickDateRange() async {
-    final res = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2024),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
-      initialDateRange: _dateRange,
-    );
-    if (res != null) {
-      setState(() => _dateRange = res);
-      _load();
-    }
+    final res = await showDateRangePicker(context: context, firstDate: DateTime(2024), lastDate: DateTime.now().add(const Duration(days: 1)), initialDateRange: _dateRange);
+    if (res != null) { setState(() => _dateRange = res); _load(); }
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      _orders = await widget.api.getOrders(
-        status: _status,
-        type: _type,
-        from: _dateRange != null ? _fmtDate(_dateRange!.start) : null,
-        to: _dateRange != null ? _fmtDate(_dateRange!.end) : null,
-      );
+      _orders = await widget.api.getOrders(status: _status, type: _type, from: _dateRange != null ? _fmtDate(_dateRange!.start) : null, to: _dateRange != null ? _fmtDate(_dateRange!.end) : null);
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
   void _copyChip(String label, String text) {
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$label কপি হয়েছে: $text'), duration: const Duration(seconds: 1), backgroundColor: AdminColors.emerald),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label কপি হয়েছে: $text'), duration: const Duration(seconds: 1), backgroundColor: AdminColors.emerald));
   }
 
   void _actionDialog(Map<String, dynamic> order, String mode) {
     final isApprove = mode == 'APPROVE';
     final isProcessing = mode == 'PROCESSING';
     final ctrl = TextEditingController(
-      text: isApprove
-          ? 'last: (0000)'
-          : isProcessing
-              ? 'অর্ডারটি প্রসেসিং চলছে...'
-              : 'ai numbere offer ta pabe na',
+      text: isApprove ? 'last: (0000)' : isProcessing ? 'অর্ডারটি প্রসেসিং চলছে...' : 'ai numbere offer ta pabe na',
     );
+    String receiptDataUri = order['receipt_image']?.toString() ?? '';
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          isApprove
-              ? (order['status'] == 'CANCEL' ? 'Cancel থেকে Success করুন' : 'অর্ডার Approve করুন')
-              : isProcessing
-                  ? 'Processing হিসেবে মার্ক করুন'
-                  : 'অর্ডার Cancel ও রিফান্ড করুন',
-        ),
-        content: TextField(
-          controller: ctrl,
-          decoration: InputDecoration(
-            labelText: isApprove ? 'Trnx ID / Last Number Note' : isProcessing ? 'Processing Note' : 'বাতিলের কারণ',
-            border: const OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(
+            isApprove
+                ? (order['status'] == 'CANCEL' ? 'Cancel থেকে Success করুন' : 'অর্ডার Approve করুন')
+                : isProcessing
+                    ? 'Processing হিসেবে মার্ক করুন'
+                    : (order['status'] == 'COMPLETE' ? 'Complete থেকে Cancel ও রিফান্ড করুন' : 'অর্ডার Cancel ও রিফান্ড করুন'),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: isApprove ? AdminColors.emerald : isProcessing ? Colors.blueAccent : Colors.redAccent,
-              foregroundColor: Colors.white,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(controller: ctrl, decoration: InputDecoration(labelText: isApprove ? 'Trnx ID / Last Number Note' : isProcessing ? 'Processing Note' : 'বাতিলের কারণ', border: const OutlineInputBorder())),
+                if (isApprove) ...[
+                  const SizedBox(height: 12),
+                  const Text('রিসিট ছবি যুক্ত করুন (ঐচ্ছিক)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.camera_alt_rounded, size: 18), label: const Text('ক্যামেরা'), onPressed: () async { final img = await pickImageAsDataUri(ImageSource.camera); if (img != null) setS(() => receiptDataUri = img); })),
+                      const SizedBox(width: 8),
+                      Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.photo_library_rounded, size: 18), label: const Text('গ্যালারি'), onPressed: () async { final img = await pickImageAsDataUri(ImageSource.gallery); if (img != null) setS(() => receiptDataUri = img); })),
+                    ],
+                  ),
+                  if (receiptDataUri.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Stack(
+                      children: [
+                        ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(height: 120, width: double.infinity, child: buildAdminDynamicImage(receiptDataUri, fit: BoxFit.cover))),
+                        Positioned(top: 4, right: 4, child: IconButton.filled(style: IconButton.styleFrom(backgroundColor: Colors.redAccent), icon: const Icon(Icons.close, size: 16, color: Colors.white), onPressed: () => setS(() => receiptDataUri = ''))),
+                      ],
+                    ),
+                  ],
+                ],
+              ],
             ),
-            onPressed: () async {
-              try {
-                if (isApprove) {
-                  await widget.api.approveOrder(order['id'].toString(), ctrl.text.trim());
-                } else if (isProcessing) {
-                  await widget.api.markProcessing(order['id'].toString(), ctrl.text.trim());
-                } else {
-                  await widget.api.cancelOrder(order['id'].toString(), ctrl.text.trim());
-                }
-                if (ctx.mounted) Navigator.pop(ctx);
-                _load();
-              } catch (e) {
-                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-              }
-            },
-            child: Text(isApprove ? 'Approve' : isProcessing ? 'Set Processing' : 'Cancel & Refund'),
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: isApprove ? AdminColors.emerald : isProcessing ? Colors.blueAccent : Colors.redAccent, foregroundColor: Colors.white),
+              onPressed: () async {
+                try {
+                  if (isApprove) {
+                    await widget.api.approveOrder(order['id'].toString(), ctrl.text.trim(), receiptImage: receiptDataUri);
+                  } else if (isProcessing) {
+                    await widget.api.markProcessing(order['id'].toString(), ctrl.text.trim());
+                  } else {
+                    await widget.api.cancelOrder(order['id'].toString(), ctrl.text.trim());
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _load();
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+                }
+              },
+              child: Text(isApprove ? 'Approve & Send' : isProcessing ? 'Set Processing' : 'Cancel & Refund'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -654,53 +637,24 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: ['PENDING', 'PROCESSING', 'COMPLETE', 'CANCEL', 'ALL'].map((st) {
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          selected: _status == st,
-                          label: Text(st, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                          onSelected: (_) { setState(() => _status = st); _load(); },
-                        ),
-                      );
+                      return Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(selected: _status == st, label: Text(st, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)), onSelected: (_) { setState(() => _status = st); _load(); }));
                     }).toList(),
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: 'Date Filter',
-                icon: Icon(Icons.date_range_rounded, color: _dateRange != null ? AdminColors.gold : null),
-                onPressed: _pickDateRange,
-              ),
+              IconButton(tooltip: 'Date Filter', icon: Icon(Icons.date_range_rounded, color: _dateRange != null ? AdminColors.gold : null), onPressed: _pickDateRange),
             ],
           ),
         ),
         if (_dateRange != null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            color: AdminColors.indigo.withAlpha(35),
-            child: Row(
-              children: [
-                const Icon(Icons.calendar_today, size: 14, color: AdminColors.gold),
-                const SizedBox(width: 8),
-                Expanded(child: Text('${_fmtDate(_dateRange!.start)}  →  ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
-                TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear')),
-              ],
-            ),
-          ),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), color: AdminColors.indigo.withAlpha(35), child: Row(children: [const Icon(Icons.calendar_today, size: 14, color: AdminColors.gold), const SizedBox(width: 8), Expanded(child: Text('${_fmtDate(_dateRange!.start)}  →  ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))), TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear'))])),
         SizedBox(
           height: 44,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: ['ALL', 'RECHARGE', 'MBANKING', 'OFFER', 'SHOP', 'BALANCE_ADD', 'WITHDRAWAL'].map((tp) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: FilterChip(
-                  selected: _type == tp,
-                  label: Text(tp == 'BALANCE_ADD' ? 'Balance Add' : tp, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                  onSelected: (_) { setState(() => _type = tp); _load(); },
-                ),
-              );
+              return Padding(padding: const EdgeInsets.only(right: 6), child: FilterChip(selected: _type == tp, label: Text(tp == 'BALANCE_ADD' ? 'Balance Add' : tp, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)), onSelected: (_) { setState(() => _type = tp); _load(); }));
             }).toList(),
           ),
         ),
@@ -717,38 +671,48 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                         itemBuilder: (_, i) {
                           final o = Map<String, dynamic>.from(_orders[i]);
                           final st = (o['status']?.toString() ?? 'PENDING').toUpperCase();
+                          final orderNo = toIntSafe(o['order_no']);
                           final isPending = st == 'PENDING';
                           final isProcessing = st == 'PROCESSING';
+                          final isComplete = st == 'COMPLETE';
                           final isCancel = st == 'CANCEL';
                           final isAddBalanceType = o['order_type'] == 'ADD_BALANCE' || o['order_type'] == 'ADMIN_RECEIVE';
                           final targetNum = o['target_phone']?.toString() ?? '';
                           final rawAmt = (toDoubleSafe(o['amount_minor']) / 100).toStringAsFixed(0);
+                          final discMinor = toIntSafe(o['discount_minor']);
+                          final memDiscMinor = toIntSafe(o['member_discount_minor']);
+                          final costMinor = toIntSafe(o['cost_minor'], toIntSafe(o['amount_minor']));
+                          final coinReward = toIntSafe(o['coin_reward']);
+                          final hasReceipt = (o['receipt_image']?.toString().trim() ?? '').isNotEmpty;
                           final timeStr = (o['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first;
-                          final stCol = st == 'COMPLETE'
-                              ? AdminColors.emerald
-                              : st == 'CANCEL'
-                                  ? Colors.redAccent
-                                  : st == 'PROCESSING'
-                                      ? Colors.blueAccent
-                                      : Colors.orange;
+                          final stCol = isComplete ? AdminColors.emerald : isCancel ? Colors.redAccent : isProcessing ? Colors.blueAccent : Colors.orange;
 
                           return Card(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: AdminColors.cardBorder(context, stCol))),
+                            margin: const EdgeInsets.only(bottom: 12),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: AdminColors.cardBorder(context, stCol), width: 1.3)),
                             child: Padding(
-                              padding: const EdgeInsets.all(13),
+                              padding: const EdgeInsets.all(14),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Chip(label: Text('${o['order_type']} • ${o['provider']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11))),
-                                      Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: stCol, borderRadius: BorderRadius.circular(8)), child: Text(st, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800))),
+                                      AdminProviderBadge(provider: o['provider']?.toString() ?? '', orderType: o['order_type']?.toString() ?? '', size: 44),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text('${orderNo > 0 ? "#AB-$orderNo • " : ""}${o['provider']} (${o['order_type']})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                            Text('User: ${o['user_name']} (${o['user_phone']})', style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
+                                          ],
+                                        ),
+                                      ),
+                                      Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: stCol, borderRadius: BorderRadius.circular(8)), child: Text(st, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800))),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  // SEPARATE ONE-TAP COPY CHIPS FOR NUMBER AND AMOUNT!
+                                  const SizedBox(height: 10),
+                                  // Separate One-Tap Copy Chips for Number & Amount!
                                   Wrap(
                                     spacing: 8,
                                     runSpacing: 6,
@@ -757,53 +721,63 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                                         InkWell(
                                           onTap: () => _copyChip('নম্বর', targetNum),
                                           borderRadius: BorderRadius.circular(10),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                            decoration: BoxDecoration(color: AdminColors.indigo.withAlpha(42), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdminColors.indigo)),
-                                            child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.copy_rounded, size: 15, color: AdminColors.gold), const SizedBox(width: 6), Text(targetNum, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5))]),
-                                          ),
+                                          child: Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: AdminColors.brightBlue.withAlpha(42), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdminColors.cyan)), child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.copy_rounded, size: 15, color: AdminColors.gold), const SizedBox(width: 6), Text(targetNum, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5))])),
                                         ),
                                       InkWell(
                                         onTap: () => _copyChip('টাকার পরিমাণ', rawAmt),
                                         borderRadius: BorderRadius.circular(10),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                          decoration: BoxDecoration(color: AdminColors.emerald.withAlpha(40), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdminColors.emerald)),
-                                          child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.copy_rounded, size: 15, color: AdminColors.emerald), const SizedBox(width: 6), Text('৳$rawAmt', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AdminColors.gold))]),
-                                        ),
+                                        child: Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: AdminColors.emerald.withAlpha(40), borderRadius: BorderRadius.circular(10), border: Border.all(color: AdminColors.emerald)), child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.copy_rounded, size: 15, color: AdminColors.emerald), const SizedBox(width: 6), Text('৳$rawAmt', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AdminColors.gold))])),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  Text('User: ${o['user_name']} (${o['user_phone']}) • $timeStr', style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
-                                  if ((o['trnx_note']?.toString() ?? '').isNotEmpty)
-                                    Padding(padding: const EdgeInsets.only(top: 4), child: Text('Note: ${o['trnx_note']}', style: const TextStyle(fontSize: 12.5))),
+                                  // FULL DISCOUNT BREAKDOWN FOR OFFER, SHOP & RECHARGE!
+                                  if (discMinor > 0 || memDiscMinor > 0 || coinReward > 0) ...[
+                                    const SizedBox(height: 8),
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(color: AdminColors.indigo.withAlpha(28), borderRadius: BorderRadius.circular(10)),
+                                      child: Wrap(
+                                        spacing: 12,
+                                        runSpacing: 4,
+                                        children: [
+                                          Text('Regular: ৳$rawAmt', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                          if (discMinor > 0) Text('Offer/Shop Disc: -${widget.state.bdt(discMinor)}', style: const TextStyle(fontSize: 12, color: Colors.orangeAccent, fontWeight: FontWeight.w700)),
+                                          if (memDiscMinor > 0) Text('Member Disc: -${widget.state.bdt(memDiscMinor)}', style: const TextStyle(fontSize: 12, color: AdminColors.emerald, fontWeight: FontWeight.w700)),
+                                          Text('User Paid: ${widget.state.bdt(costMinor)}', style: const TextStyle(fontSize: 12.5, color: AdminColors.gold, fontWeight: FontWeight.w900)),
+                                          if (coinReward > 0) Text('Coin: +$coinReward', style: const TextStyle(fontSize: 12, color: Colors.amberAccent, fontWeight: FontWeight.w700)),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(child: Text('${o['trnx_note'] ?? ''} • $timeStr', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade400))),
+                                      if (hasReceipt) const Icon(Icons.photo_library_rounded, size: 17, color: AdminColors.emerald),
+                                    ],
+                                  ),
                                   if (!isAddBalanceType && (isPending || isProcessing)) ...[
                                     const SizedBox(height: 10),
                                     Row(
                                       children: [
-                                        Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6)), onPressed: () => _actionDialog(o, 'APPROVE'), child: const Text('Approve', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)))),
+                                        Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.check_circle_outline, size: 16), onPressed: () => _actionDialog(o, 'APPROVE'), label: const Text('Approve', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)))),
                                         if (isPending) ...[
                                           const SizedBox(width: 6),
-                                          Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.blueAccent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6)), onPressed: () => _actionDialog(o, 'PROCESSING'), child: const Text('Processing', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)))),
+                                          Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.blueAccent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.hourglass_top_rounded, size: 15), onPressed: () => _actionDialog(o, 'PROCESSING'), label: const Text('Process', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)))),
                                         ],
                                         const SizedBox(width: 6),
-                                        Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6)), onPressed: () => _actionDialog(o, 'CANCEL'), child: const Text('Cancel', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)))),
+                                        Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.cancel_outlined, size: 16), onPressed: () => _actionDialog(o, 'CANCEL'), label: const Text('Cancel', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)))),
                                       ],
                                     ),
                                   ],
-                                  // Re-open Cancelled Order -> Success!
                                   if (!isAddBalanceType && isCancel) ...[
                                     const SizedBox(height: 8),
-                                    SizedBox(
-                                      width: double.infinity,
-                                      child: OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(foregroundColor: AdminColors.emerald, side: const BorderSide(color: AdminColors.emerald)),
-                                        icon: const Icon(Icons.edit_rounded, size: 17),
-                                        label: const Text('Edit → Success (Complete করুন)', style: TextStyle(fontWeight: FontWeight.w800)),
-                                        onPressed: () => _actionDialog(o, 'APPROVE'),
-                                      ),
-                                    ),
+                                    SizedBox(width: double.infinity, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: AdminColors.emerald, side: const BorderSide(color: AdminColors.emerald), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.check_circle_rounded, size: 17), label: const Text('Edit → Success (Complete করুন)', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: () => _actionDialog(o, 'APPROVE'))),
+                                  ],
+                                  if (!isAddBalanceType && isComplete) ...[
+                                    const SizedBox(height: 8),
+                                    SizedBox(width: double.infinity, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent, side: const BorderSide(color: Colors.redAccent), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.undo_rounded, size: 17), label: const Text('Edit → Cancel ও টাকা ফেরত দিন', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: () => _actionDialog(o, 'CANCEL'))),
                                   ],
                                 ],
                               ),

@@ -31,21 +31,19 @@ class _AbTelecomUserAppState extends State<AbTelecomUserApp> {
   void initState() {
     super.initState();
     _loggedIn = widget.api.isLoggedIn;
-    widget.state.addListener(() {
-      if (mounted) setState(() {});
-    });
+    widget.state.addListener(() { if (mounted) setState(() {}); });
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AB Telecom',
+      title: widget.state.appName,
       debugShowCheckedModeBanner: false,
       themeMode: widget.state.themeMode,
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: AppColors.primaryBlue, scaffoldBackgroundColor: AppColors.surfaceLight),
       darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark, colorSchemeSeed: AppColors.primaryBlue, scaffoldBackgroundColor: AppColors.surfaceDark),
       home: _showSplash
-          ? SplashScreen(onComplete: () => setState(() => _showSplash = false))
+          ? SplashScreen(state: widget.state, onComplete: () => setState(() => _showSplash = false))
           : _loggedIn
               ? HomeShell(api: widget.api, state: widget.state, onLogout: () => setState(() => _loggedIn = false))
               : LoginScreen(api: widget.api, state: widget.state, onLoggedIn: () => setState(() => _loggedIn = true)),

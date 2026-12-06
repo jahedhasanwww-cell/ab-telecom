@@ -17,7 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val channelName = "ab_telecom/notifications"
-    private val notifChannelId = "ab_telecom_alerts_v3"
+    private val notifChannelId = AlertSyncService.ALERT_CHANNEL_ID
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -45,6 +45,37 @@ class MainActivity : FlutterActivity() {
                     showNotification(id, title, body)
                     result.success(true)
                 }
+                "startBackgroundService" -> {
+                    val apiUrl = call.argument<String>("apiUrl") ?: ""
+                    val token = call.argument<String>("token") ?: ""
+                    val role = call.argument<String>("role") ?: "user"
+                    try {
+                        val intent = Intent(this, AlertSyncService::class.java).apply {
+                            putExtra("apiUrl", apiUrl)
+                            putExtra("token", token)
+                            putExtra("role", role)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "stopBackgroundService" -> {
+                    try {
+                        val prefs = getSharedPreferences(AlertSyncService.PREFS_NAME, Context.MODE_PRIVATE)
+                        prefs.edit().putBoolean("enabled", false).apply()
+                        stopService(Intent(this, AlertSyncService::class.java))
+                    } catch (_: Exception) {}
+                    result.success(true)
+                }
+                "isBackgroundRunning" -> {
+                    result.success(AlertSyncService.isRunning)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -59,7 +90,7 @@ class MainActivity : FlutterActivity() {
                 .build()
             val channel = NotificationChannel(
                 notifChannelId,
-                "AB Telecom Alerts",
+                "AB Telecom Urgent Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Instant transaction & order status alerts"
@@ -76,10 +107,7 @@ class MainActivity : FlutterActivity() {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val pi = PendingIntent.getActivity(
-            this, id, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = PendingIntent.getActivity(this, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, notifChannelId)
         } else {
@@ -87,7 +115,7 @@ class MainActivity : FlutterActivity() {
             Notification.Builder(this)
         }
         val notif = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_notify)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))

@@ -42,6 +42,7 @@ class AdminApi {
   }
 
   bool get isLoggedIn => _token != null && _token!.isNotEmpty;
+  String get token => _token ?? '';
   String get deviceId => _deviceId;
 
   Future<void> logout() async {
@@ -62,6 +63,14 @@ class AdminApi {
     return e.toString();
   }
 
+  Future<Map<String, dynamic>?> checkGithubRelease() async {
+    try {
+      final res = await Dio().get('https://api.github.com/repos/jahedhasanwww-cell/ab-telecom/releases/latest');
+      if (res.data is Map) return Map<String, dynamic>.from(res.data);
+    } catch (_) {}
+    return null;
+  }
+
   Future<bool> checkServerOnline() async {
     try {
       final res = await _dio.get('/health/readiness');
@@ -72,57 +81,24 @@ class AdminApi {
   }
 
   Future<Map<String, dynamic>> login(String identifier, String password) async {
-    final res = await _dio.post('/auth/login', data: {
-      'identifier': identifier.trim(),
-      'password': password,
-      'requireAdmin': true,
-      'deviceId': _deviceId,
-      'deviceName': 'AB Telecom Admin Device',
-    });
+    final res = await _dio.post('/auth/login', data: {'identifier': identifier.trim(), 'password': password, 'requireAdmin': true, 'deviceId': _deviceId, 'deviceName': 'AB Telecom Admin Device'});
     final data = Map<String, dynamic>.from(res.data);
-    if (data['user']?['role'] != 'ADMIN') {
-      throw Exception('শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করা যাবে');
-    }
+    if (data['user']?['role'] != 'ADMIN') throw Exception('শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করা যাবে');
     _token = data['accessToken'];
     final sp = await SharedPreferences.getInstance();
     await sp.setString('ab_admin_token', _token!);
     return data;
   }
 
-  Future<bool> verifyPin(String pin) async {
-    final res = await _dio.post('/auth/verify-pin', data: {'pin': pin.trim()});
-    return res.data['valid'] == true;
-  }
-
+  Future<bool> verifyPin(String pin) async => (await _dio.post('/auth/verify-pin', data: {'pin': pin.trim()})).data['valid'] == true;
   Future<Map<String, dynamic>> getMe() async => Map<String, dynamic>.from((await _dio.get('/auth/me')).data);
+  Future<void> updateAdminSecurity({bool? deviceLock}) async => _dio.patch('/auth/security', data: {if (deviceLock != null) 'deviceLock': deviceLock, 'deviceId': _deviceId});
+  Future<String> updateOwnCredentials({required String currentPin, String? newPhone, String? newPassword, String? newPin}) async =>
+      (await _dio.patch('/admin/profile/credentials', data: {'currentPin': currentPin, if (newPhone != null && newPhone.trim().isNotEmpty) 'newPhone': newPhone.trim(), if (newPassword != null && newPassword.isNotEmpty) 'newPassword': newPassword, if (newPin != null && newPin.trim().isNotEmpty) 'newPin': newPin.trim()})).data['message']?.toString() ?? 'Updated';
 
-  Future<void> updateAdminSecurity({bool? deviceLock}) async {
-    await _dio.patch('/auth/security', data: {
-      if (deviceLock != null) 'deviceLock': deviceLock,
-      'deviceId': _deviceId,
-    });
-  }
-
-  Future<String> updateOwnCredentials({required String currentPin, String? newPhone, String? newPassword, String? newPin}) async {
-    final res = await _dio.patch('/admin/profile/credentials', data: {
-      'currentPin': currentPin,
-      if (newPhone != null && newPhone.trim().isNotEmpty) 'newPhone': newPhone.trim(),
-      if (newPassword != null && newPassword.isNotEmpty) 'newPassword': newPassword,
-      if (newPin != null && newPin.trim().isNotEmpty) 'newPin': newPin.trim(),
-    });
-    return res.data['message']?.toString() ?? 'Updated';
-  }
-
-  Future<Map<String, dynamic>> getPendingAlertSummary() async =>
-      Map<String, dynamic>.from((await _dio.get('/admin/alerts/pending-summary')).data);
-
-  Future<String> testTelegram(String botToken, String chatId) async {
-    final res = await _dio.post('/admin/notifications/test-telegram', data: {
-      'telegramBotToken': botToken.trim(),
-      'telegramChatId': chatId.trim(),
-    });
-    return res.data['message']?.toString() ?? 'Sent';
-  }
+  Future<Map<String, dynamic>> getPendingAlertSummary() async => Map<String, dynamic>.from((await _dio.get('/admin/alerts/pending-summary')).data);
+  Future<String> testTelegram(String botToken, String chatId) async => (await _dio.post('/admin/notifications/test-telegram', data: {'telegramBotToken': botToken.trim(), 'telegramChatId': chatId.trim()})).data['message']?.toString() ?? 'Sent';
+  Future<Map<String, dynamic>> exportBackup() async => Map<String, dynamic>.from((await _dio.get('/admin/backup/export')).data);
 
   Future<Map<String, dynamic>> getDashboard() async => Map<String, dynamic>.from((await _dio.get('/admin/dashboard')).data);
   Future<List<dynamic>> getServices() async => List<dynamic>.from((await _dio.get('/admin/services')).data['services'] ?? []);
@@ -133,8 +109,7 @@ class AdminApi {
   Future<void> updateOperator(String id, Map<String, dynamic> body) async => _dio.patch('/admin/operators/$id', data: body);
   Future<void> deleteOperator(String id) async => _dio.delete('/admin/operators/$id');
 
-  Future<List<dynamic>> getOffers({String? operatorId}) async =>
-      List<dynamic>.from((await _dio.get('/admin/offers', queryParameters: {if (operatorId != null) 'operatorId': operatorId})).data['offers'] ?? []);
+  Future<List<dynamic>> getOffers({String? operatorId}) async => List<dynamic>.from((await _dio.get('/admin/offers', queryParameters: {if (operatorId != null) 'operatorId': operatorId})).data['offers'] ?? []);
   Future<void> createOffer(Map<String, dynamic> body) async => _dio.post('/admin/offers', data: body);
   Future<void> updateOffer(String id, Map<String, dynamic> body) async => _dio.patch('/admin/offers/$id', data: body);
   Future<void> deleteOffer(String id) async => _dio.delete('/admin/offers/$id');
@@ -145,39 +120,27 @@ class AdminApi {
   Future<void> deleteProduct(String id) async => _dio.delete('/admin/shop/products/$id');
 
   Future<List<dynamic>> getOrders({String status = 'ALL', String type = 'ALL', String? from, String? to}) async =>
-      List<dynamic>.from((await _dio.get('/admin/orders', queryParameters: {
-        'status': status,
-        'type': type,
-        if (from != null) 'from': from,
-        if (to != null) 'to': to,
-      })).data['orders'] ?? []);
+      List<dynamic>.from((await _dio.get('/admin/orders', queryParameters: {'status': status, 'type': type, if (from != null) 'from': from, if (to != null) 'to': to})).data['orders'] ?? []);
   Future<void> markProcessing(String id, String note) async => _dio.post('/admin/orders/$id/processing', data: {'note': note});
-  Future<void> approveOrder(String id, String trnxNote) async => _dio.post('/admin/orders/$id/approve', data: {'trnxNote': trnxNote});
+  Future<void> approveOrder(String id, String trnxNote, {String? receiptImage}) async =>
+      _dio.post('/admin/orders/$id/approve', data: {'trnxNote': trnxNote, if (receiptImage != null && receiptImage.isNotEmpty) 'receiptImage': receiptImage});
   Future<void> cancelOrder(String id, String reason) async => _dio.post('/admin/orders/$id/cancel', data: {'reason': reason});
 
   Future<List<dynamic>> getAddBalanceRequests({String status = 'ALL', String? from, String? to}) async =>
-      List<dynamic>.from((await _dio.get('/admin/add-balance-requests', queryParameters: {
-        'status': status,
-        if (from != null) 'from': from,
-        if (to != null) 'to': to,
-      })).data['requests'] ?? []);
+      List<dynamic>.from((await _dio.get('/admin/add-balance-requests', queryParameters: {'status': status, if (from != null) 'from': from, if (to != null) 'to': to})).data['requests'] ?? []);
   Future<List<dynamic>> getAdminBalanceSends({String? from, String? to}) async =>
-      List<dynamic>.from((await _dio.get('/admin/balance/sends', queryParameters: {
-        if (from != null) 'from': from,
-        if (to != null) 'to': to,
-      })).data['sends'] ?? []);
+      List<dynamic>.from((await _dio.get('/admin/balance/sends', queryParameters: {if (from != null) 'from': from, if (to != null) 'to': to})).data['sends'] ?? []);
   Future<void> approveAddBalance(String id, String note, String pin) async => _dio.post('/admin/add-balance-requests/$id/approve', data: {'note': note, 'pin': pin});
   Future<void> cancelAddBalance(String id, String reason) async => _dio.post('/admin/add-balance-requests/$id/cancel', data: {'reason': reason});
-  Future<String> adminSendBalance(String targetPhone, int amountMinor, String note, String pin) async {
-    final res = await _dio.post('/admin/balance/send', data: {'targetPhone': targetPhone, 'amountMinor': amountMinor, 'note': note, 'pin': pin});
-    return res.data['message']?.toString() ?? 'Sent';
-  }
+  Future<String> adminSendBalance(String targetPhone, int amountMinor, String note, String pin) async =>
+      (await _dio.post('/admin/balance/send', data: {'targetPhone': targetPhone, 'amountMinor': amountMinor, 'note': note, 'pin': pin})).data['message']?.toString() ?? 'Sent';
 
   Future<List<dynamic>> getMemberships() async => List<dynamic>.from((await _dio.get('/admin/memberships')).data['memberships'] ?? []);
   Future<void> updateMembership(String code, Map<String, dynamic> body) async => _dio.patch('/admin/memberships/$code', data: body);
 
   Future<List<dynamic>> getNotices() async => List<dynamic>.from((await _dio.get('/admin/notices')).data['notices'] ?? []);
   Future<void> createNotice(String title, String body) async => _dio.post('/admin/notices', data: {'title': title, 'body': body});
+  Future<void> updateNotice(String id, Map<String, dynamic> body) async => _dio.patch('/admin/notices/$id', data: body);
   Future<void> deleteNotice(String id) async => _dio.delete('/admin/notices/$id');
 
   Future<Map<String, dynamic>> getSettings() async => Map<String, dynamic>.from((await _dio.get('/admin/settings')).data);
@@ -185,10 +148,7 @@ class AdminApi {
 
   Future<List<dynamic>> getUsers() async => List<dynamic>.from((await _dio.get('/admin/users')).data['users'] ?? []);
   Future<Map<String, dynamic>> getUserHistory(String userId, {String? from, String? to}) async =>
-      Map<String, dynamic>.from((await _dio.get('/admin/users/$userId/history', queryParameters: {
-        if (from != null) 'from': from,
-        if (to != null) 'to': to,
-      })).data);
+      Map<String, dynamic>.from((await _dio.get('/admin/users/$userId/history', queryParameters: {if (from != null) 'from': from, if (to != null) 'to': to})).data);
   Future<void> createUser(Map<String, dynamic> body) async => _dio.post('/admin/users', data: body);
   Future<void> updateUser(String id, Map<String, dynamic> body) async => _dio.patch('/admin/users/$id', data: body);
 
