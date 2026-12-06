@@ -716,9 +716,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text('• Layer 1: Live 6s In-App Alert + Sound & Vibration (Active)
-• Layer 2: Firebase High-Priority FCM (Ready with FCM_SERVER_KEY)
-• Layer 3: Backup Telegram Bot Alert (Configure below)', style: TextStyle(fontSize: 12.5)),
+                const Text('• Layer 1: Live 6s In-App Alert + Sound & Vibration (Active)\n• Layer 2: Firebase High-Priority FCM (Ready with FCM_SERVER_KEY)\n• Layer 3: Backup Telegram Bot Alert (Configure below)', style: TextStyle(fontSize: 12.5)),
                 const SizedBox(height: 12),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
