@@ -1028,7 +1028,22 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                   }).toList(),
                 ),
                 const SizedBox(height: 8),
-                const Text('• Layer 1: Native Android System Bar Alert + Sound (Active)\n• Layer 2: Firebase High-Priority FCM (Ready with FCM_SERVER_KEY)\n• Layer 3: Backup Telegram Bot Alert (Configure below)', style: TextStyle(fontSize: 12.5)),
+                OutlinedButton.icon(icon: const Icon(Icons.lock_rounded, size: 18), label: const Text('এখনই লক করুন (Lock Now)'), onPressed: widget.onManualLock),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // 3. Zero-Miss Notification Card
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [const Icon(Icons.notifications_active_rounded, color: AdminColors.gold), const SizedBox(width: 8), Expanded(child: Text(widget.state.t('জিরো-মিস নোটিফিকেশন (৩-স্তর)', 'Zero-Miss Notifications (3-Layer)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))]),
+                const SizedBox(height: 8),
+                const Text('• Layer 1: Native Android System Bar Alert + Sound (Active)\n• Layer 2: Firebase FCM Ready\n• Layer 3: Backup Telegram Bot Alert', style: TextStyle(fontSize: 12.5)),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.notifications_active),
@@ -1038,7 +1053,6 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                     await NativeAdminNotifier.show('AB Telecom Admin Test 🔔', 'অভিনন্দন! আপনার ফোনের সিস্টেম নোটিফিকেশন চালু আছে।');
                     SystemSound.play(SystemSoundType.alert);
                   },
-                ),
                 ),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Enable Telegram Backup Alert', style: TextStyle(fontWeight: FontWeight.w700)), value: _tgEnabled, onChanged: (v) => setState(() => _tgEnabled = v)),
                 TextField(controller: _botTokenCtrl, decoration: const InputDecoration(labelText: 'Telegram Bot Token (@BotFather)', border: OutlineInputBorder())),
