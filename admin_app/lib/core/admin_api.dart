@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AdminApi {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:3000/api/v1',
+    defaultValue: 'https://ab-telecom-api.onrender.com/api/v1',
   );
 
   late final Dio _dio;
@@ -62,6 +62,15 @@ class AdminApi {
     return e.toString();
   }
 
+  Future<bool> checkServerOnline() async {
+    try {
+      final res = await _dio.get('/health/readiness');
+      return res.data is Map && res.data['status'] == 'READY';
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> login(String identifier, String password) async {
     final res = await _dio.post('/auth/login', data: {
       'identifier': identifier.trim(),
@@ -94,12 +103,7 @@ class AdminApi {
     });
   }
 
-  Future<String> updateOwnCredentials({
-    required String currentPin,
-    String? newPhone,
-    String? newPassword,
-    String? newPin,
-  }) async {
+  Future<String> updateOwnCredentials({required String currentPin, String? newPhone, String? newPassword, String? newPin}) async {
     final res = await _dio.patch('/admin/profile/credentials', data: {
       'currentPin': currentPin,
       if (newPhone != null && newPhone.trim().isNotEmpty) 'newPhone': newPhone.trim(),
@@ -109,11 +113,9 @@ class AdminApi {
     return res.data['message']?.toString() ?? 'Updated';
   }
 
-  // Layer 1 Live Polling Summary
   Future<Map<String, dynamic>> getPendingAlertSummary() async =>
       Map<String, dynamic>.from((await _dio.get('/admin/alerts/pending-summary')).data);
 
-  // Layer 3 Test Telegram Bot Alert
   Future<String> testTelegram(String botToken, String chatId) async {
     final res = await _dio.post('/admin/notifications/test-telegram', data: {
       'telegramBotToken': botToken.trim(),
@@ -142,13 +144,28 @@ class AdminApi {
   Future<void> updateProduct(String id, Map<String, dynamic> body) async => _dio.patch('/admin/shop/products/$id', data: body);
   Future<void> deleteProduct(String id) async => _dio.delete('/admin/shop/products/$id');
 
-  Future<List<dynamic>> getOrders({String status = 'ALL', String type = 'ALL'}) async =>
-      List<dynamic>.from((await _dio.get('/admin/orders', queryParameters: {'status': status, 'type': type})).data['orders'] ?? []);
+  Future<List<dynamic>> getOrders({String status = 'ALL', String type = 'ALL', String? from, String? to}) async =>
+      List<dynamic>.from((await _dio.get('/admin/orders', queryParameters: {
+        'status': status,
+        'type': type,
+        if (from != null) 'from': from,
+        if (to != null) 'to': to,
+      })).data['orders'] ?? []);
+  Future<void> markProcessing(String id, String note) async => _dio.post('/admin/orders/$id/processing', data: {'note': note});
   Future<void> approveOrder(String id, String trnxNote) async => _dio.post('/admin/orders/$id/approve', data: {'trnxNote': trnxNote});
   Future<void> cancelOrder(String id, String reason) async => _dio.post('/admin/orders/$id/cancel', data: {'reason': reason});
 
-  Future<List<dynamic>> getAddBalanceRequests({String status = 'ALL'}) async =>
-      List<dynamic>.from((await _dio.get('/admin/add-balance-requests', queryParameters: {'status': status})).data['requests'] ?? []);
+  Future<List<dynamic>> getAddBalanceRequests({String status = 'ALL', String? from, String? to}) async =>
+      List<dynamic>.from((await _dio.get('/admin/add-balance-requests', queryParameters: {
+        'status': status,
+        if (from != null) 'from': from,
+        if (to != null) 'to': to,
+      })).data['requests'] ?? []);
+  Future<List<dynamic>> getAdminBalanceSends({String? from, String? to}) async =>
+      List<dynamic>.from((await _dio.get('/admin/balance/sends', queryParameters: {
+        if (from != null) 'from': from,
+        if (to != null) 'to': to,
+      })).data['sends'] ?? []);
   Future<void> approveAddBalance(String id, String note, String pin) async => _dio.post('/admin/add-balance-requests/$id/approve', data: {'note': note, 'pin': pin});
   Future<void> cancelAddBalance(String id, String reason) async => _dio.post('/admin/add-balance-requests/$id/cancel', data: {'reason': reason});
   Future<String> adminSendBalance(String targetPhone, int amountMinor, String note, String pin) async {
@@ -167,6 +184,11 @@ class AdminApi {
   Future<void> updateSetting(String key, Map<String, dynamic> body) async => _dio.patch('/admin/settings/$key', data: body);
 
   Future<List<dynamic>> getUsers() async => List<dynamic>.from((await _dio.get('/admin/users')).data['users'] ?? []);
+  Future<Map<String, dynamic>> getUserHistory(String userId, {String? from, String? to}) async =>
+      Map<String, dynamic>.from((await _dio.get('/admin/users/$userId/history', queryParameters: {
+        if (from != null) 'from': from,
+        if (to != null) 'to': to,
+      })).data);
   Future<void> createUser(Map<String, dynamic> body) async => _dio.post('/admin/users', data: body);
   Future<void> updateUser(String id, Map<String, dynamic> body) async => _dio.patch('/admin/users/$id', data: body);
 

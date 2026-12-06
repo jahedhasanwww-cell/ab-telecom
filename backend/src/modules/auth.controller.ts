@@ -18,7 +18,7 @@ export class AuthController {
     const accessSecret = this.config.get<string>('JWT_ACCESS_SECRET') || 'ab_telecom_default_access_secret';
     const refreshSecret = this.config.get<string>('JWT_REFRESH_SECRET') || 'ab_telecom_default_refresh_secret';
     const payload = { sub: user.id, role: user.role, phone: user.phone || '', email: user.email || '' };
-    const expiresIn = user.role === 'ADMIN' ? '2h' : '12h';
+    const expiresIn = user.role === 'ADMIN' ? '12h' : '24h';
     return {
       accessToken: jwt.sign(payload, accessSecret, { expiresIn }),
       refreshToken: jwt.sign(payload, refreshSecret, { expiresIn: '30d' }),
@@ -50,7 +50,6 @@ export class AuthController {
     if (requireAdmin && user.role !== 'ADMIN') {
       throw new ForbiddenException('শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে এখানে লগইন করা যাবে।');
     }
-
     if (!user.is_active) {
       throw new ForbiddenException('আপনার অ্যাকাউন্টটি সাময়িকভাবে বন্ধ আছে। হেল্পলাইনে যোগাযোগ করুন।');
     }
@@ -96,7 +95,7 @@ export class AuthController {
         email: user.email,
         role: user.role,
         membershipLevel: user.membership_level,
-        coinBalance: user.coin_balance,
+        coinBalance: Number(user.coin_balance || 0),
         deviceLock: user.device_lock,
         twoStep: user.two_step,
       },
@@ -179,7 +178,7 @@ export class AuthController {
   async me(@Req() req: any) {
     const res = await this.db.query(
       `SELECT u.id, u.full_name, u.phone, u.email, u.role, u.membership_level, u.coin_balance, u.device_lock, u.two_step,
-              COALESCE(a.balance_minor, 0)::bigint AS balance_minor
+              COALESCE(a.balance_minor, 0) AS balance_minor
        FROM users u
        LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'
        WHERE u.id = $1`,

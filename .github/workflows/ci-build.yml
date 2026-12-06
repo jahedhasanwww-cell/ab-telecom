@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'Backend API Base URL (e.g., https://ab-telecom-api.onrender.com/api/v1)'
+        description: 'Backend API Base URL'
         required: false
-        default: 'http://10.0.2.2:3000/api/v1'
+        default: 'https://ab-telecom-api.onrender.com/api/v1'
 
 jobs:
   build-backend:
@@ -39,18 +39,37 @@ jobs:
         with:
           channel: stable
       - run: |
-          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
-          rm -rf android/app/src/main/kotlin/com/abtelecom/user
           flutter create --org com.abtelecom --project-name ab_telecom_user_app . --platforms=android
           rm -f test/widget_test.dart
-          find android/app/src/main/kotlin -name "MainActivity.kt" -exec sed -i 's/FlutterActivity/FlutterFragmentActivity/g' {} +
           sed -i 's/android:label="[^"]*"/android:label="AB Telecom"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import glob, re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = [
+              'android.permission.INTERNET',
+              'android.permission.POST_NOTIFICATIONS',
+              'android.permission.VIBRATE',
+          ]
+          ins = ''.join(f'<uses-permission android:name="{pm}"/>
+    ' for pm in perms if pm not in s)
+          if ins:
+              s = s.replace('<application', ins + '<application', 1)
+          open(p, 'w').write(s)
+          kt_files = glob.glob('android/app/src/main/kotlin/**/MainActivity.kt', recursive=True)
+          tmpl = open('assets/native/MainActivity.kt.tmpl').read()
+          for kf in kt_files:
+              orig = open(kf).read()
+              m = re.search(r'package\s+([\w.]+)', orig)
+              pkg = m.group(1) if m else 'com.abtelecom.ab_telecom_user_app'
+              open(kf, 'w').write(tmpl.replace('__PACKAGE_NAME__', pkg))
+              print('Patched native notifications into:', kf, 'pkg:', pkg)
+          PY
           cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
-          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-user-app-apk
@@ -71,17 +90,37 @@ jobs:
         with:
           channel: stable
       - run: |
-          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
-          rm -rf android/app/src/main/kotlin/com/abtelecom/admin
           flutter create --org com.abtelecom --project-name ab_telecom_admin_app . --platforms=android
           rm -f test/widget_test.dart
           sed -i 's/android:label="[^"]*"/android:label="AB Telecom Admin"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import glob, re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = [
+              'android.permission.INTERNET',
+              'android.permission.POST_NOTIFICATIONS',
+              'android.permission.VIBRATE',
+          ]
+          ins = ''.join(f'<uses-permission android:name="{pm}"/>
+    ' for pm in perms if pm not in s)
+          if ins:
+              s = s.replace('<application', ins + '<application', 1)
+          open(p, 'w').write(s)
+          kt_files = glob.glob('android/app/src/main/kotlin/**/MainActivity.kt', recursive=True)
+          tmpl = open('assets/native/MainActivity.kt.tmpl').read()
+          for kf in kt_files:
+              orig = open(kf).read()
+              m = re.search(r'package\s+([\w.]+)', orig)
+              pkg = m.group(1) if m else 'com.abtelecom.ab_telecom_admin_app'
+              open(kf, 'w').write(tmpl.replace('__PACKAGE_NAME__', pkg))
+              print('Patched native notifications into:', kf, 'pkg:', pkg)
+          PY
           cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
-          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-admin-app-apk
@@ -102,8 +141,8 @@ jobs:
           rm -f test/widget_test.dart
       - run: flutter pub get
       - run: >
-          flutter build web --release
-          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
+          flutter build web --release --no-wasm-dry-run
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-admin-web

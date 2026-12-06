@@ -1,9 +1,13 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { Pool, PoolClient, QueryResult, QueryResultRow, types } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as bcrypt from 'bcryptjs';
+
+// CRITICAL FIX: Always parse PostgreSQL BIGINT (20) and NUMERIC (1700) as JS Numbers, not Strings!
+types.setTypeParser(20, (val: string) => parseInt(val, 10));
+types.setTypeParser(1700, (val: string) => parseFloat(val));
 
 const RETRYABLE_PG_CODES = new Set(['40P01', '40001']);
 
@@ -33,10 +37,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
       if (fs.existsSync(schemaFile)) {
         await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
-        this.logger.log('Database v2 schema initialized.');
+        this.logger.log('Database v3 schema initialized.');
       }
       await this.seedInitialData();
-      this.logger.log('Initial seed data verified.');
+      await this.pool.query(
+        `INSERT INTO app_settings (setting_key, value_json, updated_at)
+         VALUES ('schema_version', '{"version":"3.0.0"}'::jsonb, NOW())
+         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"3.0.0"}'::jsonb, updated_at = NOW()`,
+      );
+      this.logger.log('AB Telecom v3 database ready.');
     } catch (err) {
       this.logger.error('Database auto-init failed', err as any);
     }
@@ -56,7 +65,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    // Priority Order: 1. Mobile Recharge, 2. bKash / Nagad, 3. Offer, 4. My Shop, 5. Empty Custom Slot
     const services = [
       ['recharge', 'Mobile Recharge', 'recharge', 1, true, false, { quickAmounts: [20, 50, 100, 150] }],
       ['mbanking', 'bKash / Nagad', 'mbanking', 2, true, false, {
@@ -78,21 +86,20 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    // Membership Plans (ONLY 2: Premium & Pro)
     await this.pool.query(
-      `INSERT INTO membership_plans (code, title, price_minor, recharge_commission_pct, mbanking_charge_pct, offer_extra_discount_minor, icon_key, benefits_json)
+      `INSERT INTO membership_plans (code, title, price_minor, recharge_commission_pct, mbanking_charge_pct, mbanking_commission_pct, offer_commission_pct, shop_commission_pct, offer_extra_discount_minor, icon_key, benefits_json)
        VALUES
-       ('PREMIUM', 'Premium', 0, 2.50, 0.00, 0, 'crown', '["২.৫% রিচার্জ কমিশন","দ্রুত বিকাশ ও নগদ লেনদেন","এক্সক্লুসিভ অফার অ্যাক্সেস"]'::jsonb),
-       ('PRO', 'Pro', 50000, 3.50, 0.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","প্রতি অফারে অতিরিক্ত ৳৫ ছাড়","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
+       ('PREMIUM', 'Premium', 0, 2.50, 0.00, 0.00, 0.00, 0.00, 0, 'crown', '["২.৫% রিচার্জ কমিশন","দ্রুত বিকাশ ও নগদ লেনদেন","এক্সক্লুসিভ অফার ও মাই শপ"]'::jsonb),
+       ('PRO', 'Pro', 50000, 3.50, 0.00, 0.50, 1.00, 2.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","বিকাশ/নগদ, অফার ও শপে অতিরিক্ত কমিশন","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
        ON CONFLICT (code) DO NOTHING`,
     );
 
-    // Settings: Helpline, Payment Gateways, Zero-Miss Notification Config (Telegram + FCM)
     await this.pool.query(
       `INSERT INTO app_settings (setting_key, value_json) VALUES
        ('helpline', '{"whatsapp":"https://wa.me/8801700000000","telegram":"https://t.me/abtelecom","facebook":"https://facebook.com/abtelecom","phone":"+8801700000000"}'::jsonb),
        ('gateways', '{"bKash":"01700000000 (Personal)","Nagad":"01800000000 (Personal)","note":"টাকা Send Money করে TrxID সাবমিট করুন।"}'::jsonb),
-       ('notifications', '{"telegramEnabled":false,"telegramBotToken":"","telegramChatId":"","fcmEnabled":true}'::jsonb)
+       ('notifications', '{"telegramEnabled":false,"telegramBotToken":"","telegramChatId":"","fcmEnabled":true}'::jsonb),
+       ('coin_settings', '{"coinRateBdt":1.0,"minWithdrawCoins":50}'::jsonb)
        ON CONFLICT (setting_key) DO NOTHING`,
     );
 
@@ -118,9 +125,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         `INSERT INTO notices (title, body, is_active, sort_order) VALUES ($1, $2, TRUE, 1)`,
         [
           'Welcome to AB Telecom 🎉',
-          'সম্মানিত গ্রাহক, AB Telecom-এ আপনাকে স্বাগতম! আমাদের অ্যাপ থেকে এখন আরও দ্রুত মোবাইল রিচার্জ, বিকাশ/নগদ, আকর্ষণীয় অফার এবং My Shop থেকে পছন্দের পণ্য কিনতে পারবেন।
-
-যেকোনো প্রয়োজনে আমাদের Helpline-এ যোগাযোগ করুন। ধন্যবাদ! ❤️',
+          'সম্মানিত গ্রাহক, AB Telecom-এ আপনাকে স্বাগতম! আমাদের অ্যাপ থেকে এখন আরও দ্রুত মোবাইল রিচার্জ, বিকাশ/নগদ, আকর্ষণীয় অফার এবং My Shop থেকে পছন্দের পণ্য কিনতে পারবেন।\n\nযেকোনো প্রয়োজনে আমাদের Helpline-এ যোগাযোগ করুন। ধন্যবাদ! ❤️',
         ],
       );
     }
@@ -136,11 +141,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
          VALUES ('AB Telecom Admin', 'admin@abtelecom.app', '01800000000', $1, $2, 'ADMIN', 'PRO')`,
         [adminHash, pinHash],
       );
-    } else {
-      await this.pool.query(
-        `UPDATE users SET phone = COALESCE(phone, '01800000000'), pin_hash = COALESCE(pin_hash, $1), role = 'ADMIN' WHERE id = $2`,
-        [pinHash, adminRes.rows[0].id],
-      );
     }
 
     const userRes = await this.pool.query(`SELECT id FROM users WHERE email = 'user@abtelecom.app' OR phone = '01700000000' LIMIT 1`);
@@ -155,10 +155,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       userId = ins.rows[0].id;
     } else {
       userId = userRes.rows[0].id;
-      await this.pool.query(
-        `UPDATE users SET phone = COALESCE(phone, '01700000000'), pin_hash = COALESCE(pin_hash, $1) WHERE id = $2`,
-        [pinHash, userId],
-      );
     }
 
     const accRes = await this.pool.query(`SELECT id FROM accounts WHERE user_id = $1 AND account_type = 'WALLET' LIMIT 1`, [userId]);
@@ -186,6 +182,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
+
   async query<T extends QueryResultRow = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
     return this.pool.query<T>(text, params);
   }
@@ -195,10 +192,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return res.rows[0]?.ok === 1;
   }
 
-  async withTransaction<T>(
-    callback: (client: PoolClient) => Promise<T>,
-    maxRetries = 5,
-  ): Promise<T> {
+  async withTransaction<T>(callback: (client: PoolClient) => Promise<T>, maxRetries = 5): Promise<T> {
     let attempt = 0;
     while (true) {
       attempt += 1;
@@ -212,7 +206,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         await client.query('ROLLBACK').catch(() => undefined);
         if (RETRYABLE_PG_CODES.has(err?.code) && attempt < maxRetries) {
           const backoffMs = 40 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 30);
-          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          await new Promise((r) => setTimeout(r, backoffMs));
           continue;
         }
         throw err;

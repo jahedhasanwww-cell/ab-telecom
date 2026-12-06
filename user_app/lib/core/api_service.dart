@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class ApiService {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:3000/api/v1',
+    defaultValue: 'https://ab-telecom-api.onrender.com/api/v1',
   );
 
   late final Dio _dio;
@@ -114,6 +114,16 @@ class ApiService {
   Future<List<dynamic>> getNotices() async {
     final res = await _dio.get('/notices');
     return List<dynamic>.from(res.data['notices'] ?? []);
+  }
+
+  Future<List<dynamic>> pollNotifications() async {
+    final res = await _dio.get('/notifications/poll');
+    return List<dynamic>.from(res.data['alerts'] ?? []);
+  }
+
+  Future<Map<String, dynamic>> getMyNotifications() async {
+    final res = await _dio.get('/notifications/my');
+    return Map<String, dynamic>.from(res.data);
   }
 
   Future<Map<String, dynamic>> getWalletSummary() async {
@@ -245,13 +255,20 @@ class ApiService {
     return Map<String, dynamic>.from(res.data['order']);
   }
 
-  Future<List<dynamic>> getShopHistory() async {
-    final res = await _dio.get('/shop/orders');
+  Future<List<dynamic>> getShopHistory({String? from, String? to}) async {
+    final res = await _dio.get('/shop/orders', queryParameters: {
+      if (from != null) 'from': from,
+      if (to != null) 'to': to,
+    });
     return List<dynamic>.from(res.data['orders'] ?? []);
   }
 
-  Future<List<dynamic>> getFullHistory({String type = 'ALL'}) async {
-    final res = await _dio.get('/orders/history', queryParameters: {'type': type});
+  Future<List<dynamic>> getFullHistory({String type = 'ALL', String? from, String? to}) async {
+    final res = await _dio.get('/orders/history', queryParameters: {
+      'type': type,
+      if (from != null) 'from': from,
+      if (to != null) 'to': to,
+    });
     return List<dynamic>.from(res.data['history'] ?? []);
   }
 

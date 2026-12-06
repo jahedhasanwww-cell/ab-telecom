@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api_service.dart';
 import '../core/app_state.dart';
+import '../widgets/brand_badges.dart';
 
 class AddBalanceScreen extends StatefulWidget {
   final ApiService api;
@@ -209,7 +210,10 @@ class _WithdrawalScreenState extends State<WithdrawalScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final coins = widget.state.user['coinBalance'] ?? 0;
+    final coins = toIntSafe(widget.state.user['coinBalance']);
+    final rate = toDoubleSafe(widget.state.coinSettings['coinRateBdt'], 1.0);
+    final minCoins = toIntSafe(widget.state.coinSettings['minWithdrawCoins'], 50);
+    final bdtVal = (coins * rate).toStringAsFixed(2);
     return Scaffold(
       appBar: AppBar(title: Text(widget.state.t('কয়েন উইথড্র', 'Commission Withdrawal')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
       body: ListView(
@@ -217,8 +221,20 @@ class _WithdrawalScreenState extends State<WithdrawalScreen> {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.amber.withAlpha(35), borderRadius: BorderRadius.circular(14)),
-            child: Row(children: [const Icon(Icons.monetization_on_rounded, color: Colors.amber, size: 36), const SizedBox(width: 12), Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(widget.state.t('আপনার মোট কয়েন', 'Available Coins'), style: const TextStyle(fontSize: 12.5)), Text('$coins Coins (= ৳$coins)', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))])]),
+            decoration: BoxDecoration(color: Colors.amber.withAlpha(38), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.amber.withAlpha(120))),
+            child: Row(
+              children: [
+                const Icon(Icons.monetization_on_rounded, color: Colors.amber, size: 36),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(widget.state.t('আপনার মোট কয়েন', 'Available Coins'), style: const TextStyle(fontSize: 12.5)),
+                    Text('$coins Coins (= ৳$bdtVal)', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                    Text('Rate: 1 Coin = ৳${rate.toStringAsFixed(2)} • Min: $minCoins Coins', style: const TextStyle(fontSize: 11.5)),
+                  ]),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
@@ -228,7 +244,7 @@ class _WithdrawalScreenState extends State<WithdrawalScreen> {
             onChanged: (v) => setState(() => _method = v ?? 'Main Balance'),
           ),
           const SizedBox(height: 12),
-          TextField(controller: _coinsCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('কয়েন পরিমাণ (সর্বনিম্ন ৫০)', 'Coins (min 50)'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+          TextField(controller: _coinsCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: '${widget.state.t("কয়েন পরিমাণ", "Coins")} (min $minCoins)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
           const SizedBox(height: 12),
           TextField(controller: _accCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('অ্যাকাউন্ট নম্বর', 'Account Number'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
           const SizedBox(height: 12),
@@ -292,8 +308,8 @@ class _MembershipScreenState extends State<MembershipScreen> {
     final plans = widget.state.memberships.isNotEmpty
         ? widget.state.memberships
         : [
-            {'code': 'PREMIUM', 'title': 'Premium', 'price_minor': 0, 'recharge_commission_pct': 2.5, 'benefits_json': ['২.৫% রিচার্জ কমিশন', 'দ্রুত বিকাশ/নগদ']},
-            {'code': 'PRO', 'title': 'Pro', 'price_minor': 50000, 'recharge_commission_pct': 3.5, 'benefits_json': ['৩.৫% সর্বোচ্চ কমিশন', 'প্রতি অফারে অতিরিক্ত ছাড়']},
+            {'code': 'PREMIUM', 'title': 'Premium', 'price_minor': 0, 'recharge_commission_pct': 2.5, 'mbanking_commission_pct': 0, 'offer_commission_pct': 0, 'shop_commission_pct': 0},
+            {'code': 'PRO', 'title': 'Pro', 'price_minor': 50000, 'recharge_commission_pct': 3.5, 'mbanking_commission_pct': 0.5, 'offer_commission_pct': 1.0, 'shop_commission_pct': 2.0},
           ];
 
     return Scaffold(
@@ -302,11 +318,11 @@ class _MembershipScreenState extends State<MembershipScreen> {
         padding: const EdgeInsets.all(16),
         itemCount: plans.length,
         itemBuilder: (_, i) {
-          final p = plans[i];
+          final p = Map<String, dynamic>.from(plans[i]);
           final code = p['code']?.toString().toUpperCase() ?? 'PREMIUM';
           final isPro = code == 'PRO';
           final isCurrent = current == code;
-          final benefits = (p['benefits_json'] is List) ? List<dynamic>.from(p['benefits_json']) : [];
+          final priceMinor = toIntSafe(p['price_minor']);
           return Container(
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(20),
@@ -322,12 +338,15 @@ class _MembershipScreenState extends State<MembershipScreen> {
                   children: [
                     Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white.withAlpha(35), shape: BoxShape.circle), child: Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: Colors.amberAccent, size: 32)),
                     const SizedBox(width: 14),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(p['title']?.toString() ?? code, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)), Text('Commission: ${p['recharge_commission_pct']}%', style: const TextStyle(color: Colors.white70, fontSize: 13))])),
-                    Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), decoration: BoxDecoration(color: Colors.white.withAlpha(40), borderRadius: BorderRadius.circular(20)), child: Text((p['price_minor'] ?? 0) == 0 ? 'Free' : widget.state.formatBdt(p['price_minor']), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
+                    Expanded(child: Text(p['title']?.toString() ?? code, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900))),
+                    Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), decoration: BoxDecoration(color: Colors.white.withAlpha(40), borderRadius: BorderRadius.circular(20)), child: Text(priceMinor == 0 ? 'Free' : widget.state.formatBdt(priceMinor), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
                   ],
                 ),
-                const SizedBox(height: 16),
-                ...benefits.map((b) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [const Icon(Icons.check_circle_rounded, color: Colors.amberAccent, size: 18), const SizedBox(width: 8), Expanded(child: Text(b.toString(), style: const TextStyle(color: Colors.white, fontSize: 13.5)))]))),
+                const SizedBox(height: 14),
+                _commLine('Mobile Recharge Commission', '${toDoubleSafe(p['recharge_commission_pct'])}%'),
+                _commLine('bKash / Nagad Commission', '${toDoubleSafe(p['mbanking_commission_pct'])}%'),
+                _commLine('Offer Commission', '${toDoubleSafe(p['offer_commission_pct'])}%'),
+                _commLine('My Shop Commission', '${toDoubleSafe(p['shop_commission_pct'])}%'),
                 const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
@@ -344,8 +363,20 @@ class _MembershipScreenState extends State<MembershipScreen> {
       ),
     );
   }
+
+  Widget _commLine(String k, String v) => Padding(
+        padding: const EdgeInsets.only(bottom: 5),
+        child: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: Colors.amberAccent, size: 17),
+            const SizedBox(width: 8),
+            Expanded(child: Text('$k: $v', style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600))),
+          ],
+        ),
+      );
 }
 
+// Transaction History with Date Range Picker + Filter + Brand Logos + Click-to-View Receipt!
 class HistoryScreen extends StatefulWidget {
   final ApiService api;
   final AppState state;
@@ -360,6 +391,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<dynamic> _items = [];
   bool _loading = true;
   String _filter = 'ALL';
+  DateTimeRange? _dateRange;
 
   @override
   void initState() {
@@ -367,10 +399,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _load();
   }
 
+  String _fmtDate(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _pickDates() async {
+    final res = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2024),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDateRange: _dateRange,
+    );
+    if (res != null) {
+      setState(() => _dateRange = res);
+      _load();
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      _items = widget.shopOnly ? await widget.api.getShopHistory() : await widget.api.getFullHistory(type: _filter);
+      final from = _dateRange != null ? _fmtDate(_dateRange!.start) : null;
+      final to = _dateRange != null ? _fmtDate(_dateRange!.end) : null;
+      _items = widget.shopOnly
+          ? await widget.api.getShopHistory(from: from, to: to)
+          : await widget.api.getFullHistory(type: _filter, from: from, to: to);
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -378,9 +429,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.shopOnly ? widget.state.t('মাই শপ হিস্টরি', 'My Shop History') : widget.state.t('লেনদেন হিস্টরি', 'Transaction History')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+      appBar: AppBar(
+        title: Text(widget.shopOnly ? widget.state.t('মাই শপ হিস্টরি', 'My Shop History') : widget.state.t('লেনদেন হিস্টরি', 'Transaction History')),
+        backgroundColor: AppColors.primaryBlue,
+        foregroundColor: Colors.white,
+        actions: [
+          IconButton(tooltip: 'তারিখ ফিল্টার', icon: const Icon(Icons.date_range_rounded), onPressed: _pickDates),
+        ],
+      ),
       body: Column(
         children: [
+          if (_dateRange != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              color: AppColors.primaryBlue.withAlpha(24),
+              child: Row(
+                children: [
+                  const Icon(Icons.calendar_today, size: 15, color: AppColors.primaryBlue),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('${_fmtDate(_dateRange!.start)}  →  ${_fmtDate(_dateRange!.end)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))),
+                  TextButton(onPressed: () { setState(() => _dateRange = null); _load(); }, child: const Text('Clear')),
+                ],
+              ),
+            ),
           if (!widget.shopOnly)
             SizedBox(
               height: 48,
@@ -397,12 +468,116 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _items.isEmpty
                     ? Center(child: Text(widget.state.t('কোনো লেনদেন পাওয়া যায়নি', 'No transactions found')))
-                    : RefreshIndicator(onRefresh: _load, child: ListView.builder(padding: const EdgeInsets.all(14), itemCount: _items.length, itemBuilder: (_, i) => HistoryTileCard(item: _items[i], state: widget.state))),
+                    : RefreshIndicator(onRefresh: _load, child: ListView.builder(padding: const EdgeInsets.all(14), itemCount: _items.length, itemBuilder: (_, i) => HistoryTileCard(item: Map<String, dynamic>.from(_items[i]), state: widget.state))),
           ),
         ],
       ),
     );
   }
+}
+
+void showTransactionReceiptModal(BuildContext context, Map<String, dynamic> item, AppState state) {
+  final status = (item['status']?.toString() ?? 'PENDING').toUpperCase();
+  final Color statusColor = status == 'COMPLETE'
+      ? AppColors.emerald
+      : status == 'CANCEL'
+          ? Colors.redAccent
+          : status == 'PROCESSING'
+              ? Colors.blueAccent
+              : Colors.orange;
+  final type = item['order_type']?.toString() ?? '';
+  final provider = item['provider']?.toString() ?? type;
+  final phone = item['target_phone']?.toString() ?? '';
+  final amount = state.formatBdt(item['amount_minor']);
+  final cost = state.formatBdt(item['cost_minor'] ?? item['amount_minor']);
+  final note = item['trnx_note']?.toString() ?? '';
+  final time = (item['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first;
+  final coin = toIntSafe(item['coin_reward']);
+
+  final fullReceipt = 'AB Telecom Receipt\nService: $provider ($type)\nNumber: $phone\nAmount: $amount\nCost: $cost\nStatus: $status\nTrnx/Note: $note\nTime: $time';
+
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (ctx) => Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: 42, height: 4, decoration: BoxDecoration(color: Colors.grey.withAlpha(110), borderRadius: BorderRadius.circular(4))),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              ProviderLogoBadge(provider: provider, orderType: type, size: 50),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('$provider • $type', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900)),
+                  Text(time, style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
+                ]),
+              ),
+              Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: statusColor, borderRadius: BorderRadius.circular(10)), child: Text(status, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5))),
+            ],
+          ),
+          const Divider(height: 24),
+          _copyableReceiptRow(ctx, state.t('নম্বর (ট্যাপ করে কপি)', 'Number (Tap to Copy)'), phone, copyVal: phone),
+          _copyableReceiptRow(ctx, state.t('পরিমাণ (ট্যাপ করে কপি)', 'Amount (Tap to Copy)'), amount, copyVal: (toDoubleSafe(item['amount_minor']) / 100).toStringAsFixed(0)),
+          _copyableReceiptRow(ctx, state.t('মোট চার্জ / খরচ', 'Total Cost'), cost),
+          if (coin > 0) _copyableReceiptRow(ctx, state.t('কয়েন বোনাস', 'Coin Reward'), '+$coin Coins'),
+          if (note.isNotEmpty) _copyableReceiptRow(ctx, 'Trnx / Last No / Note', note, copyVal: note),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              icon: const Icon(Icons.copy_all_rounded),
+              label: Text(state.t('সম্পূর্ণ রিসিট কপি / শেয়ার করুন', 'Copy Full Receipt'), style: const TextStyle(fontWeight: FontWeight.w800)),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: fullReceipt));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.t('রিসিট কপি করা হয়েছে!', 'Full receipt copied!')), backgroundColor: AppColors.emerald));
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Widget _copyableReceiptRow(BuildContext ctx, String label, String value, {String? copyVal}) {
+  return InkWell(
+    onTap: copyVal != null && copyVal.isNotEmpty
+        ? () {
+            Clipboard.setData(ClipboardData(text: copyVal));
+            ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('কপি হয়েছে: $copyVal'), duration: const Duration(seconds: 1)));
+          }
+        : null,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 13, color: Colors.grey.shade500, fontWeight: FontWeight.w600)),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14))),
+                if (copyVal != null && copyVal.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  const Icon(Icons.copy_rounded, size: 15, color: AppColors.primaryBlue),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class HistoryTileCard extends StatelessWidget {
@@ -413,35 +588,56 @@ class HistoryTileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = (item['status']?.toString() ?? 'PENDING').toUpperCase();
-    final Color statusColor = status == 'COMPLETE' ? AppColors.emerald : status == 'CANCEL' ? Colors.redAccent : Colors.orange;
-    final statusLabel = status == 'COMPLETE' ? 'Complete' : status == 'CANCEL' ? 'Cancel' : 'Pending';
+    final Color statusColor = status == 'COMPLETE'
+        ? AppColors.emerald
+        : status == 'CANCEL'
+            ? Colors.redAccent
+            : status == 'PROCESSING'
+                ? Colors.blueAccent
+                : Colors.orange;
+    final statusLabel = status == 'COMPLETE'
+        ? 'Complete'
+        : status == 'CANCEL'
+            ? 'Cancel'
+            : status == 'PROCESSING'
+                ? 'Processing'
+                : 'Pending';
     final type = item['order_type']?.toString() ?? '';
     final provider = item['provider']?.toString() ?? type;
     final phone = item['target_phone']?.toString() ?? '';
     final note = item['trnx_note']?.toString() ?? '';
     final isIn = type == 'ADD_BALANCE' || type == 'ADMIN_RECEIVE' || type == 'TRANSFER_IN';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(15), border: Border.all(color: Colors.grey.withAlpha(40)), boxShadow: [BoxShadow(color: Colors.black.withAlpha(10), blurRadius: 8, offset: const Offset(0, 3))]),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(radius: 22, backgroundColor: statusColor.withAlpha(26), child: Text(provider.isNotEmpty ? provider.substring(0, 1).toUpperCase() : 'A', style: TextStyle(color: statusColor, fontWeight: FontWeight.w900, fontSize: 17))),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(phone.isNotEmpty ? phone : provider, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)), Text(isIn ? 'Received: ${state.formatBdt(item['amount_minor'])}' : state.formatBdt(item['cost_minor'] ?? item['amount_minor']), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: isIn ? AppColors.emerald : null))]),
-                const SizedBox(height: 5),
-                Row(children: [Text('$provider • $type', style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontWeight: FontWeight.w600)), const SizedBox(width: 8), Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: statusColor, borderRadius: BorderRadius.circular(6)), child: Text(statusLabel, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)))]),
-                if (note.isNotEmpty) ...[const SizedBox(height: 5), Text('Trnx: $note', style: TextStyle(fontSize: 12, color: status == 'CANCEL' ? Colors.red : Colors.grey.shade700))],
-              ],
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => showTransactionReceiptModal(context, item, state),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: AppColors.cardBg(context),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.cardBorder(context), width: 1.2),
+          boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 8, offset: const Offset(0, 3))],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ProviderLogoBadge(provider: provider, orderType: type, size: 46),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text(phone.isNotEmpty ? phone : provider, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5))), Text(isIn ? '+${state.formatBdt(item['amount_minor'])}' : state.formatBdt(item['cost_minor'] ?? item['amount_minor']), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: isIn ? AppColors.emerald : null))]),
+                  const SizedBox(height: 5),
+                  Row(children: [Text('$provider • $type', style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontWeight: FontWeight.w600)), const SizedBox(width: 8), Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: statusColor, borderRadius: BorderRadius.circular(6)), child: Text(statusLabel, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)))]),
+                  if (note.isNotEmpty) ...[const SizedBox(height: 5), Text('Trnx: $note', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: status == 'CANCEL' ? Colors.redAccent : Colors.grey.shade500))],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -541,24 +737,96 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 }
 
-class NotificationsScreen extends StatelessWidget {
+class NotificationsScreen extends StatefulWidget {
+  final ApiService api;
   final AppState state;
-  const NotificationsScreen({super.key, required this.state});
+  const NotificationsScreen({super.key, required this.api, required this.state});
+
+  @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  List<dynamic> _alerts = [];
+  List<dynamic> _notices = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.api.getMyNotifications();
+      _alerts = List<dynamic>.from(res['alerts'] ?? []);
+      _notices = List<dynamic>.from(res['notices'] ?? []);
+    } catch (_) {
+      _notices = widget.state.notices;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(state.t('নোটিফিকেশন ও নোটিশ', 'Notifications')), backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
-      body: state.notices.isEmpty
-          ? Center(child: Text(state.t('কোনো নোটিশ নেই', 'No notices yet')))
-          : ListView.builder(
-              padding: const EdgeInsets.all(14),
-              itemCount: state.notices.length,
-              itemBuilder: (_, i) {
-                final n = state.notices[i];
-                return Card(margin: const EdgeInsets.only(bottom: 12), child: ListTile(leading: const CircleAvatar(backgroundColor: AppColors.primaryBlue, child: Icon(Icons.notifications_active, color: Colors.white)), title: Text(n['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Padding(padding: const EdgeInsets.only(top: 6), child: Text(n['body']?.toString() ?? ''))));
-              },
-            ),
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.state.t('নোটিফিকেশন ও নোটিশ', 'Notifications')),
+          backgroundColor: AppColors.primaryBlue,
+          foregroundColor: Colors.white,
+          bottom: TabBar(
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white70,
+            tabs: [
+              Tab(text: widget.state.t('আমার অ্যালার্ট', 'My Alerts')),
+              Tab(text: widget.state.t('অফিশিয়াল নোটিশ', 'Notices')),
+            ],
+          ),
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(
+                children: [
+                  _alerts.isEmpty
+                      ? Center(child: Text(widget.state.t('কোনো ব্যক্তিগত অ্যালার্ট নেই', 'No order alerts yet')))
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(14),
+                          itemCount: _alerts.length,
+                          itemBuilder: (_, i) {
+                            final a = _alerts[i];
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              child: ListTile(
+                                leading: const CircleAvatar(backgroundColor: AppColors.emerald, child: Icon(Icons.notifications_active, color: Colors.white)),
+                                title: Text(a['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
+                                subtitle: Text('${a['body'] ?? ''}\n${(a['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first}'),
+                              ),
+                            );
+                          },
+                        ),
+                  _notices.isEmpty
+                      ? Center(child: Text(widget.state.t('কোনো নোটিশ নেই', 'No notices yet')))
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(14),
+                          itemCount: _notices.length,
+                          itemBuilder: (_, i) {
+                            final n = _notices[i];
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: ListTile(
+                                leading: const CircleAvatar(backgroundColor: AppColors.primaryBlue, child: Icon(Icons.campaign_rounded, color: Colors.white)),
+                                title: Text(n['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                subtitle: Padding(padding: const EdgeInsets.only(top: 6), child: Text(n['body']?.toString() ?? '')),
+                              ),
+                            );
+                          },
+                        ),
+                ],
+              ),
+      ),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/api_service.dart';
 import '../core/app_state.dart';
@@ -24,17 +25,39 @@ class _HomeShellState extends State<HomeShell> {
   bool _showBalance = false;
   bool _loading = true;
   Timer? _hideTimer;
+  Timer? _notifTimer;
+  DateTime? _lastBackPress;
 
   @override
   void initState() {
     super.initState();
+    NativeNotifier.requestPermission();
     _refresh();
+    _notifTimer = Timer.periodic(const Duration(seconds: 8), (_) => _pollUserAlerts());
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _notifTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _pollUserAlerts() async {
+    try {
+      final alerts = await widget.api.pollNotifications();
+      if (alerts.isNotEmpty) {
+        for (final a in alerts) {
+          await NativeNotifier.show(
+            a['title']?.toString() ?? 'AB Telecom',
+            a['body']?.toString() ?? '',
+          );
+        }
+        SystemSound.play(SystemSoundType.alert);
+        HapticFeedback.mediumImpact();
+        _refresh();
+      }
+    } catch (_) {}
   }
 
   Future<void> _refresh() async {
@@ -99,32 +122,58 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      key: _scaffoldKey,
-      endDrawer: _buildMenuDrawer(),
-      body: IndexedStack(
-        index: _tab,
-        children: [
-          _buildHomeTab(),
-          MbankingFlowScreen(api: widget.api, state: widget.state, onSuccessRefresh: _refresh, embeddedInTab: true),
-          _buildServicesTab(),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) {
-          if (i == 3) {
-            _scaffoldKey.currentState?.openEndDrawer();
-          } else {
-            setState(() => _tab = i);
-          }
-        },
-        destinations: [
-          NavigationDestination(icon: const Icon(Icons.home_outlined), selectedIcon: const Icon(Icons.home_rounded, color: AppColors.primaryBlue), label: widget.state.t('হোম', 'Home')),
-          NavigationDestination(icon: const Icon(Icons.account_balance_wallet_outlined), selectedIcon: const Icon(Icons.account_balance_wallet_rounded, color: AppColors.bkashPink), label: 'bKash'),
-          NavigationDestination(icon: const Icon(Icons.grid_view_outlined), selectedIcon: const Icon(Icons.grid_view_rounded, color: AppColors.emerald), label: widget.state.t('সার্ভিস', 'Services')),
-          NavigationDestination(icon: const Icon(Icons.menu_rounded), selectedIcon: const Icon(Icons.menu_open_rounded, color: AppColors.primaryBlue), label: widget.state.t('মেনু', 'Menu')),
-        ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_scaffoldKey.currentState?.isEndDrawerOpen == true) {
+          Navigator.of(context).pop();
+          return;
+        }
+        if (_tab != 0) {
+          setState(() => _tab = 0);
+          return;
+        }
+        final now = DateTime.now();
+        if (_lastBackPress == null || now.difference(_lastBackPress!) > const Duration(seconds: 2)) {
+          _lastBackPress = now;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(widget.state.t('অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন', 'Press back again to exit')),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        } else {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        endDrawer: _buildMenuDrawer(),
+        body: IndexedStack(
+          index: _tab,
+          children: [
+            _buildHomeTab(),
+            MbankingFlowScreen(api: widget.api, state: widget.state, onSuccessRefresh: _refresh, embeddedInTab: true),
+            _buildServicesTab(),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tab,
+          onDestinationSelected: (i) {
+            if (i == 3) {
+              _scaffoldKey.currentState?.openEndDrawer();
+            } else {
+              setState(() => _tab = i);
+            }
+          },
+          destinations: [
+            NavigationDestination(icon: const Icon(Icons.home_outlined), selectedIcon: const Icon(Icons.home_rounded, color: AppColors.primaryBlue), label: widget.state.t('হোম', 'Home')),
+            NavigationDestination(icon: const Icon(Icons.account_balance_wallet_outlined), selectedIcon: const Icon(Icons.account_balance_wallet_rounded, color: AppColors.bkashPink), label: 'bKash'),
+            NavigationDestination(icon: const Icon(Icons.grid_view_outlined), selectedIcon: const Icon(Icons.grid_view_rounded, color: AppColors.emerald), label: widget.state.t('সার্ভিস', 'Services')),
+            NavigationDestination(icon: const Icon(Icons.menu_rounded), selectedIcon: const Icon(Icons.menu_open_rounded, color: AppColors.primaryBlue), label: widget.state.t('মেনু', 'Menu')),
+          ],
+        ),
       ),
     );
   }
@@ -134,6 +183,7 @@ class _HomeShellState extends State<HomeShell> {
     final phone = u['phone']?.toString() ?? '01700000000';
     final name = u['fullName']?.toString() ?? 'AB User';
     final level = (u['membershipLevel']?.toString() ?? 'PREMIUM').toUpperCase();
+    final coins = toIntSafe(u['coinBalance']);
     final isPro = level == 'PRO';
 
     return SafeArea(
@@ -148,17 +198,18 @@ class _HomeShellState extends State<HomeShell> {
                   width: 46,
                   height: 46,
                   padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: AppColors.primaryBlue.withAlpha(80), width: 1.8)),
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: AppColors.primaryBlue.withAlpha(90), width: 1.8)),
                   child: ClipOval(child: Image.asset('assets/images/app_icon.png', fit: BoxFit.contain)),
                 ),
                 const SizedBox(width: 10),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(phone, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)), Text(name, style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600))])),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(phone, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)), Text(name, style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500))])),
                 IconButton(icon: const Icon(Icons.search_rounded, color: AppColors.primaryBlue), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HistoryScreen(api: widget.api, state: widget.state)))),
                 IconButton(icon: const Icon(Icons.headset_mic_rounded, color: AppColors.primaryBlue), onPressed: _openHelplineSheet),
-                IconButton(icon: const Icon(Icons.notifications_active_rounded, color: AppColors.primaryBlue), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsScreen(state: widget.state)))),
+                IconButton(icon: const Icon(Icons.notifications_active_rounded, color: AppColors.primaryBlue), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsScreen(api: widget.api, state: widget.state)))),
               ],
             ),
             const SizedBox(height: 16),
+            // Main Gradient Balance Card (NOW SHOWS LIVE COINS TOO!)
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -173,10 +224,24 @@ class _HomeShellState extends State<HomeShell> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Icon(Icons.credit_card_rounded, color: Colors.white, size: 28),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(color: Colors.white.withAlpha(38), borderRadius: BorderRadius.circular(20)),
-                        child: Row(children: [Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: Colors.amberAccent, size: 15), const SizedBox(width: 4), Text(level, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5))]),
+                      Row(
+                        children: [
+                          InkWell(
+                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WithdrawalScreen(api: widget.api, state: widget.state, onSuccessRefresh: _refresh))),
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(color: Colors.amber.withAlpha(55), borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.amberAccent.withAlpha(140))),
+                              child: Row(children: [const Icon(Icons.monetization_on_rounded, color: Colors.amberAccent, size: 15), const SizedBox(width: 4), Text('$coins Coin', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5))]),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(color: Colors.white.withAlpha(38), borderRadius: BorderRadius.circular(20)),
+                            child: Row(children: [Icon(isPro ? Icons.diamond_rounded : Icons.workspace_premium_rounded, color: Colors.amberAccent, size: 15), const SizedBox(width: 4), Text(level, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 11.5))]),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -247,9 +312,9 @@ class _HomeShellState extends State<HomeShell> {
             if (_loading)
               const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
             else if (widget.state.recentHistory.isEmpty)
-              Container(padding: const EdgeInsets.all(24), decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16)), child: Center(child: Text(widget.state.t('এখনো কোনো লেনদেন হয়নি', 'No recent history yet'))))
+              Container(padding: const EdgeInsets.all(24), decoration: BoxDecoration(color: AppColors.cardBg(context), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.cardBorder(context))), child: Center(child: Text(widget.state.t('এখনো কোনো লেনদেন হয়নি', 'No recent history yet'))))
             else
-              ...widget.state.recentHistory.take(8).map((item) => HistoryTileCard(item: item, state: widget.state)),
+              ...widget.state.recentHistory.take(8).map((item) => HistoryTileCard(item: Map<String, dynamic>.from(item), state: widget.state)),
           ],
         ),
       ),
@@ -263,10 +328,15 @@ class _HomeShellState extends State<HomeShell> {
         borderRadius: BorderRadius.circular(16),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: color.withAlpha(45)), boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 8, offset: const Offset(0, 3))]),
+          decoration: BoxDecoration(
+            color: AppColors.cardBg(context),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppColors.cardBorder(context, color), width: 1.3),
+            boxShadow: [BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 8, offset: const Offset(0, 3))],
+          ),
           child: Column(
             children: [
-              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: color.withAlpha(24), shape: BoxShape.circle), child: Icon(icon, color: color, size: 24)),
+              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: color.withAlpha(32), shape: BoxShape.circle), child: Icon(icon, color: color, size: 24)),
               const SizedBox(height: 8),
               Text(title, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
             ],
@@ -314,15 +384,20 @@ class _HomeShellState extends State<HomeShell> {
             onTap: f['tap'] as VoidCallback,
             child: Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: col.withAlpha(60)), boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 12, offset: const Offset(0, 4))]),
+              decoration: BoxDecoration(
+                color: AppColors.cardBg(context),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppColors.cardBorder(context, col), width: 1.3),
+                boxShadow: [BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 12, offset: const Offset(0, 4))],
+              ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: col.withAlpha(26), borderRadius: BorderRadius.circular(16)), child: Icon(f['icon'] as IconData, color: col, size: 34)),
+                  Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: col.withAlpha(32), borderRadius: BorderRadius.circular(16)), child: Icon(f['icon'] as IconData, color: col, size: 34)),
                   const SizedBox(height: 12),
                   Text(f['title'] as String, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
                   const SizedBox(height: 4),
-                  Text(f['sub'] as String, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                  Text(f['sub'] as String, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Colors.grey.shade500)),
                 ],
               ),
             ),
@@ -335,7 +410,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget _buildMenuDrawer() {
     final u = widget.state.user;
     final phone = u['phone']?.toString() ?? '';
-    final coins = u['coinBalance'] ?? 0;
+    final coins = toIntSafe(u['coinBalance']);
     final deviceLock = u['deviceLock'] == true;
     final twoStep = u['twoStep'] == true;
 
@@ -373,7 +448,7 @@ class _HomeShellState extends State<HomeShell> {
           ListTile(leading: const Icon(Icons.history_rounded, color: AppColors.primaryBlue), title: Text(widget.state.t('হিস্টরি', 'History')), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => HistoryScreen(api: widget.api, state: widget.state))); }),
           ListTile(leading: const Icon(Icons.shopping_bag_rounded, color: AppColors.emerald), title: Text(widget.state.t('মাই শপ হিস্টরি', 'My shop History')), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => HistoryScreen(api: widget.api, state: widget.state, shopOnly: true))); }),
           ListTile(leading: const Icon(Icons.workspace_premium_rounded, color: Colors.amber), title: Text(widget.state.t('মেম্বারশিপ (Premium / Pro)', 'Membership')), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => MembershipScreen(api: widget.api, state: widget.state, onSuccessRefresh: _refresh))); }),
-          ListTile(leading: const Icon(Icons.notifications_rounded, color: AppColors.primaryBlue), title: Text(widget.state.t('নোটিফিকেশন', 'Notification')), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsScreen(state: widget.state))); }),
+          ListTile(leading: const Icon(Icons.notifications_rounded, color: AppColors.primaryBlue), title: Text(widget.state.t('নোটিফিকেশন', 'Notification')), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsScreen(api: widget.api, state: widget.state))); }),
           ListTile(leading: const Icon(Icons.phone_android_rounded, color: AppColors.primaryBlue), title: Text(widget.state.t('আমার ডিভাইস', 'My Device')), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => DevicesScreen(api: widget.api, state: widget.state))); }),
           SwitchListTile(secondary: const Icon(Icons.phonelink_lock_rounded, color: AppColors.primaryBlue), title: Text(widget.state.t('ডিভাইস লক', 'Device lock')), value: deviceLock, onChanged: (v) async { await widget.api.updateSecurity(deviceLock: v); _refresh(); }),
           SwitchListTile(secondary: const Icon(Icons.verified_user_rounded, color: AppColors.primaryBlue), title: Text(widget.state.t('টু-স্টেপ ভেরিফিকেশন', 'Two Step')), value: twoStep, onChanged: (v) async { await widget.api.updateSecurity(twoStep: v); _refresh(); }),

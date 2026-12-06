@@ -9,13 +9,13 @@ export class LedgerService {
 
   async getOrCreateUserWallet(client: PoolClient, userId: string): Promise<{ id: string; balance_minor: number }> {
     let res = await client.query(
-      `SELECT id, balance_minor::bigint AS balance_minor FROM accounts WHERE user_id = $1 AND account_type = 'WALLET' LIMIT 1`,
+      `SELECT id, balance_minor FROM accounts WHERE user_id = $1 AND account_type = 'WALLET' LIMIT 1`,
       [userId],
     );
     if (res.rowCount === 0) {
       res = await client.query(
         `INSERT INTO accounts (user_id, account_code, account_type, balance_minor)
-         VALUES ($1, $2, 'WALLET', 0) RETURNING id, balance_minor::bigint AS balance_minor`,
+         VALUES ($1, $2, 'WALLET', 0) RETURNING id, balance_minor`,
         [userId, `WALLET_${userId}`],
       );
     }

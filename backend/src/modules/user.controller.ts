@@ -23,7 +23,7 @@ export class UserController {
   @Get('config/public')
   async publicConfig() {
     const [settingsRes, servicesRes, plansRes] = await Promise.all([
-      this.db.query(`SELECT setting_key, value_json FROM app_settings WHERE setting_key IN ('helpline','gateways')`),
+      this.db.query(`SELECT setting_key, value_json FROM app_settings WHERE setting_key IN ('helpline','gateways','coin_settings')`),
       this.db.query(`SELECT code, title, icon_key, sort_order, is_active, is_custom_slot, config_json FROM app_services ORDER BY sort_order ASC`),
       this.db.query(`SELECT * FROM membership_plans ORDER BY price_minor ASC`),
     ]);
@@ -32,6 +32,7 @@ export class UserController {
     return {
       helpline: settings.helpline || {},
       gateways: settings.gateways || {},
+      coinSettings: settings.coin_settings || { coinRateBdt: 1.0, minWithdrawCoins: 50 },
       services: servicesRes.rows,
       memberships: plansRes.rows,
     };
@@ -45,15 +46,43 @@ export class UserController {
     return { notices: res.rows };
   }
 
+  // Real-time User Notifications Polling (triggers Android system bar alert!)
+  @UseGuards(JwtAuthGuard)
+  @Get('notifications/poll')
+  async pollUserNotifications(@Req() req: any) {
+    const res = await this.db.query(
+      `SELECT id, title, body, category, created_at FROM user_notifications
+       WHERE user_id = $1 AND is_read = FALSE ORDER BY created_at DESC LIMIT 10`,
+      [req.user.sub],
+    );
+    if (res.rowCount > 0) {
+      const ids = res.rows.map((r) => r.id);
+      await this.db.query(`UPDATE user_notifications SET is_read = TRUE WHERE id = ANY($1::uuid[])`, [ids]);
+    }
+    return { alerts: res.rows };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('notifications/my')
+  async myNotifications(@Req() req: any) {
+    const [alerts, notices] = await Promise.all([
+      this.db.query(`SELECT id, title, body, category, created_at FROM user_notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 60`, [req.user.sub]),
+      this.db.query(`SELECT id, title, body, created_at FROM notices WHERE is_active = TRUE ORDER BY sort_order ASC, created_at DESC`),
+    ]);
+    return { alerts: alerts.rows, notices: notices.rows };
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('wallet/summary')
   async walletSummary(@Req() req: any) {
     const userRes = await this.db.query(
       `SELECT u.id, u.full_name, u.phone, u.membership_level, u.coin_balance, u.device_lock, u.two_step,
-              COALESCE(a.balance_minor, 0)::bigint AS balance_minor,
-              COALESCE(mp.recharge_commission_pct, 2.5)::float AS recharge_commission_pct,
-              COALESCE(mp.mbanking_charge_pct, 0)::float AS mbanking_charge_pct,
-              COALESCE(mp.offer_extra_discount_minor, 0)::bigint AS offer_extra_discount_minor
+              COALESCE(a.balance_minor, 0) AS balance_minor,
+              COALESCE(mp.recharge_commission_pct, 2.5) AS recharge_commission_pct,
+              COALESCE(mp.mbanking_commission_pct, 0) AS mbanking_commission_pct,
+              COALESCE(mp.offer_commission_pct, 0) AS offer_commission_pct,
+              COALESCE(mp.shop_commission_pct, 0) AS shop_commission_pct,
+              COALESCE(mp.offer_extra_discount_minor, 0) AS offer_extra_discount_minor
        FROM users u
        LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'
        LEFT JOIN membership_plans mp ON mp.code = u.membership_level
@@ -69,7 +98,8 @@ export class UserController {
     const recentAdds = await this.db.query(
       `SELECT id, 'ADD_BALANCE' AS order_type, gateway AS provider, sender_number AS target_phone,
               amount_minor, 0 AS commission_minor, amount_minor AS cost_minor, 0 AS coin_reward,
-              status, COALESCE(NULLIF(admin_note,''), 'TrxID: ' || trx_id) AS trnx_note, created_at
+              status, COALESCE(NULLIF(admin_note,''), 'TrxID: ' || trx_id) AS trnx_note,
+              jsonb_build_object('trxId', trx_id) AS meta_json, created_at
        FROM add_balance_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 10`,
       [req.user.sub],
     );
@@ -89,7 +119,9 @@ export class UserController {
         deviceLock: u.device_lock,
         twoStep: u.two_step,
         rechargeCommissionPct: Number(u.recharge_commission_pct || 2.5),
-        mbankingChargePct: Number(u.mbanking_charge_pct || 0),
+        mbankingCommissionPct: Number(u.mbanking_commission_pct || 0),
+        offerCommissionPct: Number(u.offer_commission_pct || 0),
+        shopCommissionPct: Number(u.shop_commission_pct || 0),
         offerExtraDiscountMinor: Number(u.offer_extra_discount_minor || 0),
       },
       recentHistory: combined,
@@ -162,6 +194,12 @@ export class UserController {
       );
       return order.rows[0];
     });
+    await this.notifier.notifyUser(
+      recipient.id,
+      'ব্যালেন্স রিসিভ হয়েছে 💰',
+      `${req.user.phone} থেকে ৳${(amountMinor / 100).toFixed(0)} ব্যালেন্স আপনার অ্যাকাউন্টে যোগ হয়েছে।`,
+      'BALANCE',
+    );
     return { order: result, message: 'ব্যালেন্স সফলভাবে ট্রান্সফার হয়েছে!' };
   }
 
@@ -172,17 +210,23 @@ export class UserController {
     const method = String(body.method || 'Main Balance');
     const accountNumber = String(body.accountNumber || req.user.phone || '');
     await this.verifyPin(req.user.sub, body.pin);
-    if (coins < 50) throw new BadRequestException('সর্বনিম্ন ৫০ কয়েন উইথড্র করা যাবে');
 
+    const cfgRes = await this.db.query(`SELECT value_json FROM app_settings WHERE setting_key = 'coin_settings' LIMIT 1`);
+    const coinCfg = cfgRes.rows[0]?.value_json || { coinRateBdt: 1.0, minWithdrawCoins: 50 };
+    const rateBdt = Number(coinCfg.coinRateBdt || 1.0);
+    const minCoins = Number(coinCfg.minWithdrawCoins || 50);
+
+    if (coins < minCoins) throw new BadRequestException(`সর্বনিম্ন ${minCoins} কয়েন উইথড্র করা যাবে`);
+
+    const amountMinor = Math.round(coins * rateBdt * 100);
     const order = await this.db.withTransaction(async (client) => {
       const u = await client.query(`SELECT coin_balance FROM users WHERE id = $1 FOR UPDATE`, [req.user.sub]);
       if (Number(u.rows[0].coin_balance) < coins) throw new BadRequestException('পর্যাপ্ত কয়েন নেই');
       await client.query(`UPDATE users SET coin_balance = coin_balance - $1 WHERE id = $2`, [coins, req.user.sub]);
-      const amountMinor = coins * 100;
       const ins = await client.query(
-        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note)
-         VALUES ($1, 'WITHDRAWAL', $2, $3, $4, 0, 'PENDING', $5) RETURNING *`,
-        [req.user.sub, method, accountNumber, amountMinor, `Coins: ${coins}`],
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note, meta_json)
+         VALUES ($1, 'WITHDRAWAL', $2, $3, $4, 0, 'PENDING', $5, $6::jsonb) RETURNING *`,
+        [req.user.sub, method, accountNumber, amountMinor, `Coins: ${coins} (Rate: ৳${rateBdt}/coin)`, JSON.stringify({ coins, rateBdt })],
       );
       return ins.rows[0];
     });
@@ -191,7 +235,7 @@ export class UserController {
       title: 'নতুন Withdrawal রিকোয়েস্ট',
       provider: method,
       targetPhone: accountNumber,
-      amountMinor: coins * 100,
+      amountMinor,
       userPhone: req.user.phone,
       note: `${coins} Coins`,
     });
@@ -211,7 +255,7 @@ export class UserController {
 
     const order = await this.db.withTransaction(async (client) => {
       const planRes = await client.query(
-        `SELECT COALESCE(mp.recharge_commission_pct, 2.5)::float AS pct
+        `SELECT COALESCE(mp.recharge_commission_pct, 2.5) AS pct
          FROM users u LEFT JOIN membership_plans mp ON mp.code = u.membership_level WHERE u.id = $1`,
         [req.user.sub],
       );
@@ -264,13 +308,16 @@ export class UserController {
     }
 
     const order = await this.db.withTransaction(async (client) => {
-      const srvRes = await client.query(`SELECT config_json FROM app_services WHERE code = 'mbanking' LIMIT 1`);
+      const [srvRes, planRes] = await Promise.all([
+        client.query(`SELECT config_json FROM app_services WHERE code = 'mbanking' LIMIT 1`),
+        client.query(`SELECT COALESCE(mp.mbanking_commission_pct, 0) AS pct FROM users u LEFT JOIN membership_plans mp ON mp.code = u.membership_level WHERE u.id = $1`, [req.user.sub]),
+      ]);
       const chCfg = srvRes.rows[0]?.config_json?.channels?.[provider] || { active: true, commissionPct: 0, chargePct: 0 };
       if (chCfg.active === false) throw new BadRequestException(`${provider} সার্ভিসটি বর্তমানে বন্ধ আছে`);
 
       const chargePct = Number(chCfg.chargePct || 0);
-      const commissionPct = Number(chCfg.commissionPct || 0);
-      const commissionMinor = Math.round((amountMinor * commissionPct) / 100);
+      const memberCommPct = Number(planRes.rows[0]?.pct || 0);
+      const commissionMinor = Math.round((amountMinor * memberCommPct) / 100);
       const chargeMinor = Math.round((amountMinor * chargePct) / 100);
       const costMinor = Math.max(100, amountMinor + chargeMinor - commissionMinor);
 
@@ -354,10 +401,18 @@ export class UserController {
       if (fRes.rowCount === 0) throw new BadRequestException('অফারটি আর উপলব্ধ নেই');
       const offer = fRes.rows[0];
 
-      const uRes = await client.query(`SELECT membership_level FROM users WHERE id = $1`, [req.user.sub]);
+      const uRes = await client.query(
+        `SELECT u.membership_level, COALESCE(mp.offer_commission_pct, 0) AS offer_pct, COALESCE(mp.offer_extra_discount_minor, 0) AS extra_minor
+         FROM users u LEFT JOIN membership_plans mp ON mp.code = u.membership_level WHERE u.id = $1`,
+        [req.user.sub],
+      );
       const level = uRes.rows[0].membership_level || 'PREMIUM';
-      const extraComm = Number(offer.extra_commission_json?.[level] || 0);
-      const costMinor = Math.max(100, Number(offer.sell_price_minor) - extraComm);
+      const offerPct = Number(uRes.rows[0].offer_pct || 0);
+      const extraFromPlan = Number(uRes.rows[0].extra_minor || 0);
+      const extraFromOffer = Number(offer.extra_commission_json?.[level] || 0);
+      const pctComm = Math.round((Number(offer.sell_price_minor) * offerPct) / 100);
+      const totalExtra = extraFromOffer + extraFromPlan + pctComm;
+      const costMinor = Math.max(100, Number(offer.sell_price_minor) - totalExtra);
 
       const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
       const escrowId = await this.ledger.getSystemAccountId(client, 'SYS_ESCROW');
@@ -378,7 +433,7 @@ export class UserController {
           offer.operator_name,
           targetPhone,
           Number(offer.price_minor),
-          Number(offer.discount_minor) + extraComm,
+          Number(offer.discount_minor) + totalExtra,
           costMinor,
           Number(offer.coin_reward || 0),
           offer.name,
@@ -422,7 +477,16 @@ export class UserController {
       const prod = pRes.rows[0];
       if (Number(prod.stock) < quantity) throw new BadRequestException('স্টক পর্যাপ্ত নয়');
 
-      const totalMinor = Number(prod.price_minor) * quantity;
+      const planRes = await client.query(
+        `SELECT COALESCE(mp.shop_commission_pct, 0) AS pct FROM users u LEFT JOIN membership_plans mp ON mp.code = u.membership_level WHERE u.id = $1`,
+        [req.user.sub],
+      );
+      const shopPct = Number(planRes.rows[0]?.pct || 0);
+      const grossMinor = Number(prod.price_minor) * quantity;
+      const commMinor = Math.round((grossMinor * shopPct) / 100);
+      const totalMinor = Math.max(100, grossMinor - commMinor);
+      const coinReward = Number(prod.coin_reward || 0) * quantity;
+
       const wallet = await this.ledger.getOrCreateUserWallet(client, req.user.sub);
       const escrowId = await this.ledger.getSystemAccountId(client, 'SYS_ESCROW');
       const txId = await this.ledger.postDoubleEntry(client, {
@@ -437,12 +501,15 @@ export class UserController {
       await client.query(`UPDATE shop_products SET stock = stock - $1 WHERE id = $2`, [quantity, prod.id]);
 
       const ins = await client.query(
-        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, cost_minor, status, trnx_note, meta_json, ledger_tx_id)
-         VALUES ($1, 'SHOP', 'My Shop', $2, $3, $3, 'PENDING', $4, $5::jsonb, $6) RETURNING *`,
+        `INSERT INTO service_orders (user_id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, ledger_tx_id)
+         VALUES ($1, 'SHOP', 'My Shop', $2, $3, $4, $5, $6, 'PENDING', $7, $8::jsonb, $9) RETURNING *`,
         [
           req.user.sub,
           deliveryPhone,
+          grossMinor,
+          commMinor,
           totalMinor,
+          coinReward,
           `${prod.name} (x${quantity})`,
           JSON.stringify({ productId: prod.id, productName: prod.name, imageUrl: prod.image_url, quantity, deliveryAddress }),
           txId,
@@ -464,34 +531,55 @@ export class UserController {
 
   @UseGuards(JwtAuthGuard)
   @Get('shop/orders')
-  async myShopHistory(@Req() req: any) {
-    const res = await this.db.query(
-      `SELECT * FROM service_orders WHERE user_id = $1 AND order_type = 'SHOP' ORDER BY created_at DESC LIMIT 100`,
-      [req.user.sub],
-    );
+  async myShopHistory(@Req() req: any, @Query('from') from?: string, @Query('to') to?: string) {
+    const conds = ['user_id = $1', `order_type = 'SHOP'`];
+    const params: any[] = [req.user.sub];
+    if (from) { params.push(from); conds.push(`created_at::date >= $${params.length}::date`); }
+    if (to) { params.push(to); conds.push(`created_at::date <= $${params.length}::date`); }
+    const res = await this.db.query(`SELECT * FROM service_orders WHERE ${conds.join(' AND ')} ORDER BY created_at DESC LIMIT 150`, params);
     return { orders: res.rows };
   }
 
   @UseGuards(JwtAuthGuard)
   @Get('orders/history')
-  async fullHistory(@Req() req: any, @Query('type') type?: string) {
-    const ordersRes = await this.db.query(
-      `SELECT id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, created_at
-       FROM service_orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
-      [req.user.sub],
-    );
-    const addsRes = await this.db.query(
-      `SELECT id, 'ADD_BALANCE' AS order_type, gateway AS provider, sender_number AS target_phone,
-              amount_minor, 0 AS commission_minor, amount_minor AS cost_minor, 0 AS coin_reward,
-              status, COALESCE(NULLIF(admin_note,''), 'TrxID: ' || trx_id) AS trnx_note, '{}'::jsonb AS meta_json, created_at
-       FROM add_balance_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`,
-      [req.user.sub],
-    );
+  async fullHistory(@Req() req: any, @Query('type') type?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    const oConds = ['user_id = $1'];
+    const aConds = ['user_id = $1'];
+    const oParams: any[] = [req.user.sub];
+    const aParams: any[] = [req.user.sub];
+    if (from) {
+      oParams.push(from); oConds.push(`created_at::date >= $${oParams.length}::date`);
+      aParams.push(from); aConds.push(`created_at::date >= $${aParams.length}::date`);
+    }
+    if (to) {
+      oParams.push(to); oConds.push(`created_at::date <= $${oParams.length}::date`);
+      aParams.push(to); aConds.push(`created_at::date <= $${aParams.length}::date`);
+    }
+
+    const [ordersRes, addsRes] = await Promise.all([
+      this.db.query(
+        `SELECT id, order_type, provider, target_phone, amount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, created_at
+         FROM service_orders WHERE ${oConds.join(' AND ')} ORDER BY created_at DESC LIMIT 150`,
+        oParams,
+      ),
+      this.db.query(
+        `SELECT id, 'ADD_BALANCE' AS order_type, gateway AS provider, sender_number AS target_phone,
+                amount_minor, 0 AS commission_minor, amount_minor AS cost_minor, 0 AS coin_reward,
+                status, COALESCE(NULLIF(admin_note,''), 'TrxID: ' || trx_id) AS trnx_note,
+                jsonb_build_object('trxId', trx_id) AS meta_json, created_at
+         FROM add_balance_requests WHERE ${aConds.join(' AND ')} ORDER BY created_at DESC LIMIT 100`,
+        aParams,
+      ),
+    ]);
     let combined = [...ordersRes.rows, ...addsRes.rows].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
     );
     if (type && type !== 'ALL') {
-      combined = combined.filter((x) => x.order_type === type);
+      if (type === 'ADD_BALANCE') {
+        combined = combined.filter((x) => x.order_type === 'ADD_BALANCE' || x.order_type === 'ADMIN_RECEIVE');
+      } else {
+        combined = combined.filter((x) => x.order_type === type);
+      }
     }
     return { history: combined };
   }

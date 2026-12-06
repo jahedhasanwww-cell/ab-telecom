@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/api_service.dart';
 import '../core/app_state.dart';
+import '../widgets/brand_badges.dart';
 
 Color parseHexColor(String? hex, Color fallback) {
   if (hex == null || hex.isEmpty) return fallback;
@@ -52,34 +53,35 @@ class _OfferOperatorsScreenState extends State<OfferOperatorsScreen> {
                   onRefresh: _load,
                   child: GridView.builder(
                     padding: const EdgeInsets.all(16),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, childAspectRatio: 0.92, crossAxisSpacing: 12, mainAxisSpacing: 12),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, childAspectRatio: 0.90, crossAxisSpacing: 12, mainAxisSpacing: 12),
                     itemCount: _operators.length,
                     itemBuilder: (_, i) {
-                      final op = _operators[i];
+                      final op = Map<String, dynamic>.from(_operators[i]);
                       final color = parseHexColor(op['brand_color']?.toString(), AppColors.primaryBlue);
                       final logoUrl = op['logo_url']?.toString() ?? '';
-                      final count = op['offer_count'] ?? 0;
+                      final count = toIntSafe(op['offer_count']);
+                      final opName = op['name']?.toString() ?? 'OP';
                       return InkWell(
                         borderRadius: BorderRadius.circular(18),
                         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OfferListScreen(api: widget.api, state: widget.state, operatorItem: op, onSuccessRefresh: widget.onSuccessRefresh))),
                         child: Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.surface,
+                            color: AppColors.cardBg(context),
                             borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: color.withAlpha(65)),
-                            boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 10, offset: const Offset(0, 4))],
+                            border: Border.all(color: AppColors.cardBorder(context, color), width: 1.3),
+                            boxShadow: [BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 10, offset: const Offset(0, 4))],
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               if (logoUrl.isNotEmpty)
-                                ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(logoUrl, width: 48, height: 48, fit: BoxFit.contain, errorBuilder: (_, __, ___) => _opBadge(op['name']?.toString() ?? 'OP', color)))
+                                ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(logoUrl, width: 46, height: 46, fit: BoxFit.contain, errorBuilder: (_, __, ___) => ProviderLogoBadge(provider: opName, orderType: 'OFFER', size: 46)))
                               else
-                                _opBadge(op['name']?.toString() ?? 'OP', color),
+                                ProviderLogoBadge(provider: opName, orderType: 'OFFER', size: 46),
                               const SizedBox(height: 8),
-                              Text(op['name']?.toString() ?? '', textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                              Text('$count offers', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
+                              Text(opName, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                              Text('$count offers', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500)),
                             ],
                           ),
                         ),
@@ -87,14 +89,6 @@ class _OfferOperatorsScreenState extends State<OfferOperatorsScreen> {
                     },
                   ),
                 ),
-    );
-  }
-
-  Widget _opBadge(String name, Color c) {
-    return CircleAvatar(
-      radius: 24,
-      backgroundColor: c.withAlpha(28),
-      child: Text(name.isNotEmpty ? name.substring(0, name.length >= 2 ? 2 : 1).toUpperCase() : 'O', style: TextStyle(color: c, fontWeight: FontWeight.w900, fontSize: 16)),
     );
   }
 }
@@ -128,9 +122,13 @@ class _OfferListScreenState extends State<OfferListScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final list = await widget.api.getOffers(operatorId: widget.operatorItem['id']?.toString(), type: _selectedTab, search: _searchCtrl.text.trim());
+      final list = await widget.api.getOffers(
+        operatorId: widget.operatorItem['id']?.toString(),
+        type: _selectedTab,
+        search: _searchCtrl.text.trim(),
+      );
       if (_sortLowToHigh) {
-        list.sort((a, b) => (a['sell_price_minor'] as num).compareTo(b['sell_price_minor'] as num));
+        list.sort((a, b) => toIntSafe(a['sell_price_minor']).compareTo(toIntSafe(b['sell_price_minor'])));
       }
       _offers = list;
     } catch (_) {}
@@ -141,6 +139,10 @@ class _OfferListScreenState extends State<OfferListScreen> {
     final phoneCtrl = TextEditingController();
     final pinCtrl = TextEditingController();
     bool busy = false;
+    final sellMinor = toIntSafe(offer['sell_price_minor']);
+    final discMinor = toIntSafe(offer['discount_minor']);
+    final coins = toIntSafe(offer['coin_reward']);
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -152,18 +154,37 @@ class _OfferListScreenState extends State<OfferListScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(offer['name']?.toString() ?? '', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              Text('${widget.state.t("মূল্য", "Price")}: ${widget.state.formatBdt(offer['sell_price_minor'])}  •  ${widget.state.t("ডিসকাউন্ট", "Discount")}: ${widget.state.formatBdt(offer['discount_minor'])}', style: const TextStyle(color: AppColors.emerald, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 16),
-              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('গ্রাহকের মোবাইল নম্বর', 'Customer Mobile Number'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+              Row(
+                children: [
+                  ProviderLogoBadge(provider: widget.operatorItem['name']?.toString() ?? 'Offer', orderType: 'OFFER', size: 42),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(offer['name']?.toString() ?? '', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800))),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Chip(label: Text('${widget.state.t("মূল্য", "Price")}: ${widget.state.formatBdt(sellMinor)}', style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.emerald))),
+                  if (discMinor > 0) Chip(label: Text('${widget.state.t("ডিসকাউন্ট", "Discount")}: ${widget.state.formatBdt(discMinor)}')),
+                  if (coins > 0) Chip(avatar: const Icon(Icons.monetization_on_rounded, color: Colors.amber, size: 18), label: Text('+$coins Coins')),
+                ],
+              ),
+              if ((offer['description']?.toString() ?? '').isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(offer['description'].toString(), style: TextStyle(fontSize: 13, color: Colors.grey.shade600)),
+              ],
+              const SizedBox(height: 14),
+              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: widget.state.t('গ্রাহকের মোবাইল নম্বর', 'Customer Mobile Number'), prefixIcon: const Icon(Icons.phone_android), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
               const SizedBox(height: 12),
-              TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('আপনার PIN কোড', 'Your PIN Code'), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+              TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: widget.state.t('আপনার PIN কোড', 'Your PIN Code'), prefixIcon: const Icon(Icons.key_rounded), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
               const SizedBox(height: 16),
               SizedBox(
-                height: 48,
-                child: ElevatedButton(
+                height: 50,
+                child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  icon: const Icon(Icons.shopping_cart_checkout_rounded),
                   onPressed: busy
                       ? null
                       : () async {
@@ -179,7 +200,9 @@ class _OfferListScreenState extends State<OfferListScreen> {
                             if (ctx.mounted) setS(() => busy = false);
                           }
                         },
-                  child: busy ? const CircularProgressIndicator(color: Colors.white) : Text(widget.state.t('অর্ডার কনফার্ম করুন', 'Confirm Order'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  label: busy
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                      : Text('${widget.state.t("কিনুন / অর্ডার করুন", "Buy Now")} • ${widget.state.formatBdt(sellMinor)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                 ),
               ),
             ],
@@ -192,6 +215,7 @@ class _OfferListScreenState extends State<OfferListScreen> {
   @override
   Widget build(BuildContext context) {
     final opColor = parseHexColor(widget.operatorItem['brand_color']?.toString(), AppColors.primaryBlue);
+    final opName = widget.operatorItem['name']?.toString() ?? 'Offer';
     return Scaffold(
       appBar: AppBar(
         backgroundColor: AppColors.primaryBlue,
@@ -204,7 +228,7 @@ class _OfferListScreenState extends State<OfferListScreen> {
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
           child: Row(
             children: [
-              Text(widget.operatorItem['name']?.toString() ?? '', style: TextStyle(color: opColor, fontWeight: FontWeight.w900, fontSize: 13)),
+              Text(opName, style: TextStyle(color: opColor, fontWeight: FontWeight.w900, fontSize: 13)),
               const SizedBox(width: 8),
               Expanded(child: TextField(controller: _searchCtrl, style: const TextStyle(color: Colors.black87, fontSize: 14), decoration: const InputDecoration(hintText: 'Search offer...', border: InputBorder.none, isDense: true), onSubmitted: (_) => _load())),
               InkWell(onTap: _load, child: const Icon(Icons.search, color: AppColors.primaryBlue, size: 20)),
@@ -250,88 +274,102 @@ class _OfferListScreenState extends State<OfferListScreen> {
                     padding: const EdgeInsets.all(14),
                     itemCount: _offers.length,
                     itemBuilder: (_, i) {
-                      final f = _offers[i];
+                      final f = Map<String, dynamic>.from(_offers[i]);
                       final id = f['id'].toString();
                       final isExp = _expanded.contains(id);
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.grey.withAlpha(45)),
-                          boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 10, offset: const Offset(0, 4))],
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                if ((f['discount_minor'] ?? 0) > 0)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                    decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF5C6BC0), AppColors.primaryBlue]), borderRadius: BorderRadius.only(topRight: Radius.circular(15), bottomLeft: Radius.circular(14))),
-                                    child: Text('discount: ${widget.state.formatBdt(f['discount_minor'])}', style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
-                                  ),
-                              ],
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  CircleAvatar(radius: 22, backgroundColor: opColor.withAlpha(24), child: Text((widget.operatorItem['name']?.toString() ?? 'O').substring(0, 1).toUpperCase(), style: TextStyle(color: opColor, fontWeight: FontWeight.w900))),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                      final discMinor = toIntSafe(f['discount_minor']);
+                      final priceMinor = toIntSafe(f['price_minor']);
+                      final sellMinor = toIntSafe(f['sell_price_minor']);
+                      final coinReward = toIntSafe(f['coin_reward']);
+                      final days = toIntSafe(f['validity_days'], 30);
+
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => _openBuySheet(f),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardBg(context),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: AppColors.cardBorder(context, opColor), width: 1.2),
+                            boxShadow: [BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 10, offset: const Offset(0, 4))],
+                          ),
+                          child: Column(
+                            children: [
+                              if (discMinor > 0)
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                      decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF5C6BC0), AppColors.primaryBlue]), borderRadius: BorderRadius.only(topRight: Radius.circular(15), bottomLeft: Radius.circular(14))),
+                                      child: Text('discount: ${widget.state.formatBdt(discMinor)}', style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                    ),
+                                  ],
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    ProviderLogoBadge(provider: opName, orderType: 'OFFER', size: 46),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(f['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                          const SizedBox(height: 4),
+                                          Text('Regular: ${widget.state.formatBdt(priceMinor)}', style: const TextStyle(color: Colors.deepOrange, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              Container(padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3), decoration: BoxDecoration(color: const Color(0xFF5C6BC0).withAlpha(38), borderRadius: BorderRadius.circular(10)), child: Text(f['offer_type']?.toString() ?? '', style: const TextStyle(color: Color(0xFF7986CB), fontSize: 11, fontWeight: FontWeight.w700))),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(color: Colors.grey.withAlpha(32), borderRadius: BorderRadius.circular(10)),
+                                                child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.schedule, size: 13, color: AppColors.primaryBlue), const SizedBox(width: 4), Text('$days days', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))]),
+                                              ),
+                                              if (coinReward > 0)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                  decoration: BoxDecoration(color: Colors.amber.withAlpha(36), borderRadius: BorderRadius.circular(10)),
+                                                  child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.monetization_on_rounded, size: 14, color: Colors.amber), const SizedBox(width: 3), Text('+$coinReward', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5))]),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
                                       children: [
-                                        Text(f['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
-                                        const SizedBox(height: 4),
-                                        Text('price: ${widget.state.formatBdt(f['price_minor'])}', style: const TextStyle(color: Colors.deepOrange, fontSize: 13, fontWeight: FontWeight.w600)),
-                                        const SizedBox(height: 6),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 4,
-                                          children: [
-                                            Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3), decoration: BoxDecoration(color: const Color(0xFF5C6BC0).withAlpha(30), borderRadius: BorderRadius.circular(10)), child: Text(f['offer_type']?.toString() ?? '', style: const TextStyle(color: Color(0xFF3949AB), fontSize: 11.5, fontWeight: FontWeight.w700))),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                              decoration: BoxDecoration(color: Colors.grey.withAlpha(28), borderRadius: BorderRadius.circular(10)),
-                                              child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.schedule, size: 13, color: AppColors.primaryBlue), const SizedBox(width: 4), Text('${f['validity_days'] ?? 30} days', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600))]),
-                                            ),
-                                            if ((f['coin_reward'] ?? 0) > 0)
-                                              Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.monetization_on_rounded, size: 16, color: Colors.amber), const SizedBox(width: 3), Text('${f['coin_reward']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))]),
-                                          ],
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                                          onPressed: () => _openBuySheet(f),
+                                          child: Text('Buy ${widget.state.formatBdt(sellMinor)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                                        ),
+                                        InkWell(
+                                          onTap: () => setState(() => isExp ? _expanded.remove(id) : _expanded.add(id)),
+                                          child: Padding(padding: const EdgeInsets.all(4), child: Icon(isExp ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, color: AppColors.primaryBlue)),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      ElevatedButton(
-                                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-                                        onPressed: () => _openBuySheet(f),
-                                        child: Text('buy ${widget.state.formatBdt(f['sell_price_minor'])}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                                      ),
-                                      InkWell(
-                                        onTap: () => setState(() => isExp ? _expanded.remove(id) : _expanded.add(id)),
-                                        child: Padding(padding: const EdgeInsets.all(4), child: Icon(isExp ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, color: AppColors.primaryBlue)),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                            if (isExp)
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                                decoration: BoxDecoration(color: AppColors.primaryBlue.withAlpha(12), borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16))),
-                                child: Text((f['description']?.toString().isNotEmpty == true) ? f['description'].toString() : widget.state.t('সব নম্বরে প্রযোজ্য। অর্ডার করার পর দ্রুত অ্যাক্টিভ হবে।', 'Applicable on eligible numbers. Activated shortly after order.'), style: const TextStyle(fontSize: 12.5)),
-                              ),
-                          ],
+                              if (isExp)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                                  decoration: BoxDecoration(color: AppColors.primaryBlue.withAlpha(18), borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16))),
+                                  child: Text((f['description']?.toString().isNotEmpty == true) ? f['description'].toString() : widget.state.t('সব নম্বরে প্রযোজ্য। কার্ডে ক্লিক করে সরাসরি অর্ডার করুন।', 'Applicable on eligible numbers. Tap card to buy.'), style: const TextStyle(fontSize: 12.5)),
+                                ),
+                            ],
+                          ),
                         ),
                       );
                     },
@@ -390,28 +428,52 @@ class _MyShopScreenState extends State<MyShopScreen> {
                         onRefresh: _load,
                         child: GridView.builder(
                           padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
-                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: 0.72, crossAxisSpacing: 12, mainAxisSpacing: 12),
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: 0.68, crossAxisSpacing: 12, mainAxisSpacing: 12),
                           itemCount: filtered.length,
                           itemBuilder: (_, i) {
-                            final p = filtered[i];
+                            final p = Map<String, dynamic>.from(filtered[i]);
                             final img = p['image_url']?.toString() ?? '';
+                            final coin = toIntSafe(p['coin_reward']);
+                            final stock = toIntSafe(p['stock']);
                             return InkWell(
                               borderRadius: BorderRadius.circular(18),
                               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProductDetailScreen(api: widget.api, state: widget.state, product: p, onSuccessRefresh: widget.onSuccessRefresh))),
                               child: Container(
-                                decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.grey.withAlpha(40)), boxShadow: [BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 10, offset: const Offset(0, 4))]),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cardBg(context),
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: AppColors.cardBorder(context, AppColors.emerald), width: 1.2),
+                                  boxShadow: [BoxShadow(color: Colors.black.withAlpha(16), blurRadius: 10, offset: const Offset(0, 4))],
+                                ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(child: ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(18)), child: img.isNotEmpty ? Image.network(img, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _placeholder()) : _placeholder())),
+                                    Expanded(
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(17)), child: img.isNotEmpty ? Image.network(img, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _placeholder()) : _placeholder()),
+                                          if (coin > 0)
+                                            Positioned(
+                                              top: 8,
+                                              right: 8,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                decoration: BoxDecoration(color: Colors.black.withAlpha(170), borderRadius: BorderRadius.circular(12)),
+                                                child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.monetization_on_rounded, color: Colors.amber, size: 13), const SizedBox(width: 3), Text('+$coin', style: const TextStyle(color: Colors.amber, fontSize: 11, fontWeight: FontWeight.w800))]),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
                                     Padding(
                                       padding: const EdgeInsets.all(10),
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Text(p['name']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                                          Text(p['name']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
                                           const SizedBox(height: 6),
-                                          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(widget.state.formatBdt(p['price_minor']), style: const TextStyle(color: AppColors.emerald, fontWeight: FontWeight.w900, fontSize: 15)), Text('Stock: ${p['stock']}', style: TextStyle(fontSize: 11, color: Colors.grey.shade600))]),
+                                          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(widget.state.formatBdt(p['price_minor']), style: const TextStyle(color: AppColors.emerald, fontWeight: FontWeight.w900, fontSize: 15)), Text('Stock: $stock', style: TextStyle(fontSize: 11, color: Colors.grey.shade500))]),
                                         ],
                                       ),
                                     ),
@@ -428,7 +490,7 @@ class _MyShopScreenState extends State<MyShopScreen> {
     );
   }
 
-  Widget _placeholder() => Container(color: AppColors.primaryBlue.withAlpha(20), child: const Center(child: Icon(Icons.shopping_bag_rounded, size: 44, color: AppColors.primaryBlue)));
+  Widget _placeholder() => Container(color: AppColors.primaryBlue.withAlpha(24), child: const Center(child: Icon(Icons.shopping_bag_rounded, size: 46, color: AppColors.primaryBlue)));
 }
 
 class ProductDetailScreen extends StatefulWidget {
@@ -475,17 +537,25 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   Widget build(BuildContext context) {
     final p = widget.product;
     final img = p['image_url']?.toString() ?? '';
-    final unitMinor = (p['price_minor'] as num?)?.toInt() ?? 0;
+    final unitMinor = toIntSafe(p['price_minor']);
+    final coinReward = toIntSafe(p['coin_reward']);
     return Scaffold(
       appBar: AppBar(title: Text(p['name']?.toString() ?? 'Product'), backgroundColor: AppColors.deepNavy, foregroundColor: Colors.white),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          ClipRRect(borderRadius: BorderRadius.circular(18), child: SizedBox(height: 220, child: img.isNotEmpty ? Image.network(img, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.grey.shade200, child: const Icon(Icons.shopping_bag, size: 64))) : Container(color: AppColors.primaryBlue.withAlpha(20), child: const Icon(Icons.shopping_bag_rounded, size: 64, color: AppColors.primaryBlue)))),
+          ClipRRect(borderRadius: BorderRadius.circular(18), child: SizedBox(height: 220, child: img.isNotEmpty ? Image.network(img, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.grey.shade200, child: const Icon(Icons.shopping_bag, size: 64))) : Container(color: AppColors.primaryBlue.withAlpha(24), child: const Icon(Icons.shopping_bag_rounded, size: 64, color: AppColors.primaryBlue)))),
           const SizedBox(height: 16),
           Text(p['name']?.toString() ?? '', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          Text(widget.state.formatBdt(unitMinor), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: AppColors.emerald)),
+          Row(
+            children: [
+              Text(widget.state.formatBdt(unitMinor), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: AppColors.emerald)),
+              const SizedBox(width: 12),
+              if (coinReward > 0)
+                Chip(avatar: const Icon(Icons.monetization_on_rounded, color: Colors.amber, size: 18), label: Text('+${coinReward * _qty} Coins', style: const TextStyle(fontWeight: FontWeight.w700))),
+            ],
+          ),
           const SizedBox(height: 10),
           Text(p['description']?.toString() ?? '', style: const TextStyle(fontSize: 14.5, height: 1.5)),
           const Divider(height: 28),

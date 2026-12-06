@@ -11,6 +11,17 @@ export class NotificationService {
     private readonly config: ConfigService,
   ) {}
 
+  async notifyUser(userId: string, title: string, body: string, category = 'ORDER'): Promise<void> {
+    try {
+      await this.db.query(
+        `INSERT INTO user_notifications (user_id, title, body, category, is_read) VALUES ($1,$2,$3,$4,FALSE)`,
+        [userId, title, body, category],
+      );
+    } catch (err) {
+      this.logger.warn(`notifyUser error: ${(err as any)?.message}`);
+    }
+  }
+
   async notifyAdminsNewRequest(payload: {
     type: string;
     title: string;
@@ -23,7 +34,6 @@ export class NotificationService {
     const bdt = (payload.amountMinor / 100).toFixed(2);
     const bodyText = `${payload.provider} | নম্বর: ${payload.targetPhone} | পরিমাণ: ৳${bdt}${payload.note ? ` | ${payload.note}` : ''}`;
 
-    // Fire Layer 2 (FCM) and Layer 3 (Telegram Bot) concurrently, never blocking user transaction
     await Promise.allSettled([
       this.sendTelegramAlert(payload.title, bodyText, payload.userPhone),
       this.sendFcmPushToAdmins(payload.title, bodyText, payload),
@@ -37,7 +47,7 @@ export class NotificationService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: '✅ AB Telecom Zero-Miss Alert সফলভাবে যুক্ত হয়েছে! এখন থেকে প্রতিটি নতুন রিকোয়েস্টের নোটিফিকেশন সাথে সাথে এখানে আসবে।',
+          text: '✅ AB Telecom Zero-Miss Alert সফলভাবে যুক্ত হয়েছে! প্রতিটি নতুন রিকোয়েস্টের নোটিফিকেশন সাথে সাথে এখানে আসবে।',
         }),
       });
       const json: any = await resp.json();
@@ -78,34 +88,19 @@ export class NotificationService {
       const serverKey = this.config.get<string>('FCM_SERVER_KEY') || '';
       if (!serverKey) return;
       const tokensRes = await this.db.query(
-        `SELECT DISTINCT d.fcm_token
-         FROM user_devices d JOIN users u ON u.id = d.user_id
-         WHERE u.role = 'ADMIN' AND d.fcm_token <> ''`,
+        `SELECT DISTINCT d.fcm_token FROM user_devices d JOIN users u ON u.id = d.user_id WHERE u.role = 'ADMIN' AND d.fcm_token <> ''`,
       );
       const tokens = tokensRes.rows.map((r) => r.fcm_token).filter(Boolean);
       if (tokens.length === 0) return;
 
       await fetch('https://fcm.googleapis.com/fcm/send', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `key=${serverKey}`,
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `key=${serverKey}` },
         body: JSON.stringify({
           registration_ids: tokens,
           priority: 'high',
-          notification: {
-            title: `AB Telecom: ${title}`,
-            body,
-            sound: 'default',
-            android_channel_id: 'ab_telecom_urgent_orders',
-          },
-          data: {
-            type: data.type,
-            provider: data.provider,
-            targetPhone: data.targetPhone,
-            amountMinor: String(data.amountMinor),
-          },
+          notification: { title: `AB Telecom: ${title}`, body, sound: 'default', android_channel_id: 'ab_telecom_urgent_orders' },
+          data: { type: data.type, provider: data.provider, targetPhone: data.targetPhone, amountMinor: String(data.amountMinor) },
         }),
       });
     } catch (err) {

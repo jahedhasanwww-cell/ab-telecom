@@ -34,6 +34,8 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loggedIn = widget.api.isLoggedIn;
+    // If auto-lock is Off (0), resume directly into dashboard when already logged in!
+    _pinUnlocked = _loggedIn && widget.state.autoLockMinutes == 0;
     widget.state.addListener(() {
       if (mounted) setState(() {});
     });
@@ -50,7 +52,8 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
     if (state == AppLifecycleState.paused) {
       _pausedAt = DateTime.now();
     } else if (state == AppLifecycleState.resumed && _loggedIn && _pinUnlocked) {
-      if (_pausedAt != null && DateTime.now().difference(_pausedAt!).inSeconds >= 20) {
+      final mins = widget.state.autoLockMinutes;
+      if (mins > 0 && _pausedAt != null && DateTime.now().difference(_pausedAt!).inMinutes >= mins) {
         setState(() => _pinUnlocked = false);
       }
     }
@@ -72,7 +75,7 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
                   state: widget.state,
                   onPasswordVerified: () => setState(() {
                     _loggedIn = true;
-                    _pinUnlocked = false; // Step 2: Enforce Admin PIN Lock right after password login!
+                    _pinUnlocked = false;
                   }),
                 )
               : !_pinUnlocked
@@ -92,6 +95,7 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
                         _loggedIn = false;
                         _pinUnlocked = false;
                       }),
+                      onManualLock: () => setState(() => _pinUnlocked = false),
                     ),
     );
   }

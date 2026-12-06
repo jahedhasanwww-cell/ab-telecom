@@ -43,7 +43,7 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
   }
 
   double get _amount => double.tryParse(_amountCtrl.text.trim()) ?? 0;
-  double get _commPct => (widget.state.user['rechargeCommissionPct'] as num?)?.toDouble() ?? 2.5;
+  double get _commPct => toDoubleSafe(widget.state.user['rechargeCommissionPct'], 2.5);
   double get _commission => (_amount * _commPct) / 100.0;
   double get _cost => (_amount - _commission).clamp(0, double.infinity);
 
@@ -129,9 +129,9 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: AppColors.cardBg(context),
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.grey.withAlpha(45)),
+            border: Border.all(color: AppColors.cardBorder(context)),
             boxShadow: [BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 12, offset: const Offset(0, 4))],
           ),
           child: Column(
@@ -202,7 +202,7 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: AppColors.cardBg(context),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: AppColors.primaryBlue.withAlpha(60)),
           ),
@@ -269,7 +269,7 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
         Center(child: Text(heading, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.primaryBlue))),
         const SizedBox(height: 18),
         Container(
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.grey.withAlpha(45))),
+          decoration: BoxDecoration(color: AppColors.cardBg(context), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.cardBorder(context))),
           child: Column(
             children: [
               _receiptRow('Number', _phoneCtrl.text.trim(), shaded: true),
@@ -440,7 +440,7 @@ class _MbankingFlowScreenState extends State<MbankingFlowScreen> {
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
+            color: AppColors.cardBg(context),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: _brandColor.withAlpha(70)),
             boxShadow: [BoxShadow(color: Colors.black.withAlpha(12), blurRadius: 10, offset: const Offset(0, 4))],
@@ -517,7 +517,7 @@ class _MbankingFlowScreenState extends State<MbankingFlowScreen> {
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
           decoration: BoxDecoration(
-            color: sel ? color : Theme.of(context).colorScheme.surface,
+            color: sel ? color : AppColors.cardBg(context),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: sel ? color : Colors.grey.withAlpha(65), width: sel ? 2 : 1),
             boxShadow: sel ? [BoxShadow(color: color.withAlpha(75), blurRadius: 12, offset: const Offset(0, 4))] : [],
@@ -541,7 +541,7 @@ class _MbankingFlowScreenState extends State<MbankingFlowScreen> {
       children: [
         Container(
           padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _brandColor.withAlpha(80))),
+          decoration: BoxDecoration(color: AppColors.cardBg(context), borderRadius: BorderRadius.circular(18), border: Border.all(color: _brandColor.withAlpha(80))),
           child: Column(
             children: [
               Row(

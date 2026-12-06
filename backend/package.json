@@ -1,9 +1,9 @@
 {
   "name": "ab-telecom-backend",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "scripts": {
-    "build": "nest build && node -e \"const fs=require('fs'); fs.mkdirSync('dist/src',{recursive:true}); fs.writeFileSync('dist/src/main.js','require(\'../main\');\\n');\"",
+    "build": "nest build && mkdir -p dist/src && printf \"require('../main');\\n\" > dist/src/main.js",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main"

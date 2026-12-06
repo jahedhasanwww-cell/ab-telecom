@@ -9,6 +9,6 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');
-  console.log(`AB Telecom API v2 listening on port ${port}`);
+  console.log(`AB Telecom API v3 listening on port ${port}`);
 }
 bootstrap();
