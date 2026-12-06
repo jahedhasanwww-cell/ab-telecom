@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'Backend API Base URL (e.g., https://ab-telecom-api.onrender.com/api/v1)'
+        description: 'Backend API Base URL'
         required: false
-        default: 'http://10.0.2.2:3000/api/v1'
+        default: 'https://ab-telecom-api.onrender.com/api/v1'
 
 jobs:
   build-backend:
@@ -39,18 +39,15 @@ jobs:
         with:
           channel: stable
       - run: |
-          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
-          rm -rf android/app/src/main/kotlin/com/abtelecom/user
           flutter create --org com.abtelecom --project-name ab_telecom_user_app . --platforms=android
           rm -f test/widget_test.dart
-          find android/app/src/main/kotlin -name "MainActivity.kt" -exec sed -i 's/FlutterActivity/FlutterFragmentActivity/g' {} +
           sed -i 's/android:label="[^"]*"/android:label="AB Telecom"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          python3 -c "p='android/app/src/main/AndroidManifest.xml'; s=open(p).read(); s=s.replace('<application', '<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application', 1) if 'android.permission.INTERNET' not in s else s; open(p,'w').write(s)"
           cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
-          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-user-app-apk
@@ -71,17 +68,15 @@ jobs:
         with:
           channel: stable
       - run: |
-          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
-          rm -rf android/app/src/main/kotlin/com/abtelecom/admin
           flutter create --org com.abtelecom --project-name ab_telecom_admin_app . --platforms=android
           rm -f test/widget_test.dart
           sed -i 's/android:label="[^"]*"/android:label="AB Telecom Admin"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          python3 -c "p='android/app/src/main/AndroidManifest.xml'; s=open(p).read(); s=s.replace('<application', '<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application', 1) if 'android.permission.INTERNET' not in s else s; open(p,'w').write(s)"
           cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
-          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-admin-app-apk
@@ -102,8 +97,8 @@ jobs:
           rm -f test/widget_test.dart
       - run: flutter pub get
       - run: >
-          flutter build web --release
-          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'http://10.0.2.2:3000/api/v1' }}
+          flutter build web --release --no-wasm-dry-run
+          --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-admin-web
