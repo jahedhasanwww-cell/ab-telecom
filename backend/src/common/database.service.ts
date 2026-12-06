@@ -30,13 +30,46 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     try {
+      let isV2Ready = false;
+      try {
+        const vRes = await this.pool.query(
+          `SELECT value_json->>'version' AS v FROM app_settings WHERE setting_key = 'schema_version' LIMIT 1`,
+        );
+        isV2Ready = vRes.rows[0]?.v === '2.0.0';
+      } catch {
+        isV2Ready = false;
+      }
+
+      if (!isV2Ready) {
+        this.logger.log('Upgrading legacy v1 tables to clean AB Telecom v2 schema...');
+        await this.pool.query(`
+          DROP TABLE IF EXISTS
+            ledger_entries,
+            ledger_transactions,
+            service_orders,
+            add_balance_requests,
+            accounts,
+            user_devices,
+            audit_logs,
+            users
+          CASCADE;
+        `);
+      }
+
       const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
       if (fs.existsSync(schemaFile)) {
         await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
         this.logger.log('Database v2 schema initialized.');
       }
+
       await this.seedInitialData();
-      this.logger.log('Initial seed data verified.');
+
+      await this.pool.query(
+        `INSERT INTO app_settings (setting_key, value_json, updated_at)
+         VALUES ('schema_version', '{"version":"2.0.0"}'::jsonb, NOW())
+         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"2.0.0"}'::jsonb, updated_at = NOW()`,
+      );
+      this.logger.log('AB Telecom v2 database ready and seeded.');
     } catch (err) {
       this.logger.error('Database auto-init failed', err as any);
     }
@@ -56,7 +89,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    // Priority Order: 1. Mobile Recharge, 2. bKash / Nagad, 3. Offer, 4. My Shop, 5. Empty Custom Slot
     const services = [
       ['recharge', 'Mobile Recharge', 'recharge', 1, true, false, { quickAmounts: [20, 50, 100, 150] }],
       ['mbanking', 'bKash / Nagad', 'mbanking', 2, true, false, {
@@ -78,16 +110,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    // Membership Plans (ONLY 2: Premium & Pro)
     await this.pool.query(
       `INSERT INTO membership_plans (code, title, price_minor, recharge_commission_pct, mbanking_charge_pct, offer_extra_discount_minor, icon_key, benefits_json)
        VALUES
        ('PREMIUM', 'Premium', 0, 2.50, 0.00, 0, 'crown', '["২.৫% রিচার্জ কমিশন","দ্রুত বিকাশ ও নগদ লেনদেন","এক্সক্লুসিভ অফার অ্যাক্সেস"]'::jsonb),
-       ('PRO', 'Pro', 50000, 3.50, 0.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","প্রতি অফারে অতিরিক্ত ৳৫ ছাড়","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
+       ('PRO', 'Pro', 50000, 3.50, 0.00, 500, 'diamond', '["৩.৫% সর্বোচ্চ রিচার্জ কমিশন","প্রতি অফারে অতিরিক্ত ৳৫ ছাড়","অগ্রাধিকার সাপোর্ট ও দ্রুত অ্যাপ্রুভাল"]'::jsonb)
        ON CONFLICT (code) DO NOTHING`,
     );
 
-    // Settings: Helpline, Payment Gateways, Zero-Miss Notification Config (Telegram + FCM)
     await this.pool.query(
       `INSERT INTO app_settings (setting_key, value_json) VALUES
        ('helpline', '{"whatsapp":"https://wa.me/8801700000000","telegram":"https://t.me/abtelecom","facebook":"https://facebook.com/abtelecom","phone":"+8801700000000"}'::jsonb),
@@ -134,11 +164,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
          VALUES ('AB Telecom Admin', 'admin@abtelecom.app', '01800000000', $1, $2, 'ADMIN', 'PRO')`,
         [adminHash, pinHash],
       );
-    } else {
-      await this.pool.query(
-        `UPDATE users SET phone = COALESCE(phone, '01800000000'), pin_hash = COALESCE(pin_hash, $1), role = 'ADMIN' WHERE id = $2`,
-        [pinHash, adminRes.rows[0].id],
-      );
     }
 
     const userRes = await this.pool.query(`SELECT id FROM users WHERE email = 'user@abtelecom.app' OR phone = '01700000000' LIMIT 1`);
@@ -153,10 +178,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       userId = ins.rows[0].id;
     } else {
       userId = userRes.rows[0].id;
-      await this.pool.query(
-        `UPDATE users SET phone = COALESCE(phone, '01700000000'), pin_hash = COALESCE(pin_hash, $1) WHERE id = $2`,
-        [pinHash, userId],
-      );
     }
 
     const accRes = await this.pool.query(`SELECT id FROM accounts WHERE user_id = $1 AND account_type = 'WALLET' LIMIT 1`, [userId]);
@@ -184,6 +205,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
+
   async query<T extends QueryResultRow = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
     return this.pool.query<T>(text, params);
   }
@@ -193,10 +215,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return res.rows[0]?.ok === 1;
   }
 
-  async withTransaction<T>(
-    callback: (client: PoolClient) => Promise<T>,
-    maxRetries = 5,
-  ): Promise<T> {
+  async withTransaction<T>(callback: (client: PoolClient) => Promise<T>, maxRetries = 5): Promise<T> {
     let attempt = 0;
     while (true) {
       attempt += 1;
@@ -210,7 +229,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         await client.query('ROLLBACK').catch(() => undefined);
         if (RETRYABLE_PG_CODES.has(err?.code) && attempt < maxRetries) {
           const backoffMs = 40 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 30);
-          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          await new Promise((r) => setTimeout(r, backoffMs));
           continue;
         }
         throw err;
