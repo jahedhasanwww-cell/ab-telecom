@@ -118,9 +118,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         `INSERT INTO notices (title, body, is_active, sort_order) VALUES ($1, $2, TRUE, 1)`,
         [
           'Welcome to AB Telecom 🎉',
-          'সম্মানিত গ্রাহক, AB Telecom-এ আপনাকে স্বাগতম! আমাদের অ্যাপ থেকে এখন আরও দ্রুত মোবাইল রিচার্জ, বিকাশ/নগদ, আকর্ষণীয় অফার এবং My Shop থেকে পছন্দের পণ্য কিনতে পারবেন।
-
-যেকোনো প্রয়োজনে আমাদের Helpline-এ যোগাযোগ করুন। ধন্যবাদ! ❤️',
+          'সম্মানিত গ্রাহক, AB Telecom-এ আপনাকে স্বাগতম! আমাদের অ্যাপ থেকে এখন আরও দ্রুত মোবাইল রিচার্জ, বিকাশ/নগদ, আকর্ষণীয় অফার এবং My Shop থেকে পছন্দের পণ্য কিনতে পারবেন।\n\nযেকোনো প্রয়োজনে আমাদের Helpline-এ যোগাযোগ করুন। ধন্যবাদ! ❤️',
         ],
       );
     }
