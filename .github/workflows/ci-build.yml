@@ -51,8 +51,7 @@ jobs:
               'android.permission.POST_NOTIFICATIONS',
               'android.permission.VIBRATE',
           ]
-          ins = ''.join(f'<uses-permission android:name="{pm}"/>
-    ' for pm in perms if pm not in s)
+          ins = ''.join(f'<uses-permission android:name="{pm}"/>\n    ' for pm in perms if pm not in s)
           if ins:
               s = s.replace('<application', ins + '<application', 1)
           open(p, 'w').write(s)
@@ -102,8 +101,7 @@ jobs:
               'android.permission.POST_NOTIFICATIONS',
               'android.permission.VIBRATE',
           ]
-          ins = ''.join(f'<uses-permission android:name="{pm}"/>
-    ' for pm in perms if pm not in s)
+          ins = ''.join(f'<uses-permission android:name="{pm}"/>\n    ' for pm in perms if pm not in s)
           if ins:
               s = s.replace('<application', ins + '<application', 1)
           open(p, 'w').write(s)

@@ -34,11 +34,38 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     try {
+      let isV2Ready = false;
+      try {
+        const vRes = await this.pool.query(
+          `SELECT value_json->>'version' AS v FROM app_settings WHERE setting_key = 'schema_version' LIMIT 1`,
+        );
+        isV2Ready = vRes.rows[0]?.v === '2.0.0';
+      } catch {
+        isV2Ready = false;
+      }
+
+      if (!isV2Ready) {
+        this.logger.log('Upgrading legacy v1 tables to clean AB Telecom v2 schema...');
+        await this.pool.query(`
+          DROP TABLE IF EXISTS
+            ledger_entries,
+            ledger_transactions,
+            service_orders,
+            add_balance_requests,
+            accounts,
+            user_devices,
+            audit_logs,
+            users
+          CASCADE;
+        `);
+      }
+
       const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
       if (fs.existsSync(schemaFile)) {
         await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
         this.logger.log('Database v3 schema initialized.');
       }
+
       await this.seedInitialData();
       await this.pool.query(
         `INSERT INTO app_settings (setting_key, value_json, updated_at)
