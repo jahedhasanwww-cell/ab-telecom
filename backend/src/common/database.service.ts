@@ -186,7 +186,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
-
   async query<T extends QueryResultRow = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
     return this.pool.query<T>(text, params);
   }
@@ -196,7 +195,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     return res.rows[0]?.ok === 1;
   }
 
-  async withTransaction<T>(callback: (client: PoolClient) => Promise<T>, maxRetries = 5): Promise<T> {
+  async withTransaction<T>(
+    callback: (client: PoolClient) => Promise<T>,
+    maxRetries = 5,
+  ): Promise<T> {
     let attempt = 0;
     while (true) {
       attempt += 1;
@@ -210,7 +212,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         await client.query('ROLLBACK').catch(() => undefined);
         if (RETRYABLE_PG_CODES.has(err?.code) && attempt < maxRetries) {
           const backoffMs = 40 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 30);
-          await new Promise((r) => setTimeout(r, backoffMs));
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
           continue;
         }
         throw err;

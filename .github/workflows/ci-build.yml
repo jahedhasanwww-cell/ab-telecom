@@ -39,11 +39,13 @@ jobs:
         with:
           channel: stable
       - run: |
+          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
+          rm -rf android/app/src/main/kotlin/com/abtelecom/user
           flutter create --org com.abtelecom --project-name ab_telecom_user_app . --platforms=android
           rm -f test/widget_test.dart
+          find android/app/src/main/kotlin -name "MainActivity.kt" -exec sed -i 's/FlutterActivity/FlutterFragmentActivity/g' {} +
           sed -i 's/android:label="[^"]*"/android:label="AB Telecom"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>
-    <application/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
           cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
       - run: >
@@ -69,11 +71,12 @@ jobs:
         with:
           channel: stable
       - run: |
+          rm -f android/settings.gradle android/build.gradle android/app/build.gradle android/gradle.properties android/gradle/wrapper/gradle-wrapper.properties
+          rm -rf android/app/src/main/kotlin/com/abtelecom/admin
           flutter create --org com.abtelecom --project-name ab_telecom_admin_app . --platforms=android
           rm -f test/widget_test.dart
           sed -i 's/android:label="[^"]*"/android:label="AB Telecom Admin"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>
-    <application/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
           cp -r assets/icons/android/* android/app/src/main/res/
       - run: flutter pub get
       - run: >
