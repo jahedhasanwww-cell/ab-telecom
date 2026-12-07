@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const String kAppVersion = '4.0.0';
+const String kAppVersion = String.fromEnvironment('APP_VERSION', defaultValue: '5.0.0');
 
 int toIntSafe(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;
@@ -27,6 +27,19 @@ List<TextInputFormatter> phoneInputFormatters() => [
       FilteringTextInputFormatter.digitsOnly,
       LengthLimitingTextInputFormatter(11),
     ];
+
+bool isNewerVersion(String latest, String current) {
+  final a = latest.replaceAll(RegExp(r'[^0-9.]'), '').split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  final b = current.replaceAll(RegExp(r'[^0-9.]'), '').split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  final maxLen = a.length > b.length ? a.length : b.length;
+  for (int i = 0; i < maxLen; i++) {
+    final va = i < a.length ? a[i] : 0;
+    final vb = i < b.length ? b[i] : 0;
+    if (va > vb) return true;
+    if (va < vb) return false;
+  }
+  return false;
+}
 
 class NativeNotifier {
   static const MethodChannel _ch = MethodChannel('ab_telecom/notifications');
@@ -56,6 +69,34 @@ class NativeNotifier {
   static Future<void> stopBackgroundService() async {
     if (kIsWeb) return;
     try { await _ch.invokeMethod('stopBackgroundService'); } catch (_) {}
+  }
+}
+
+class NativeUpdater {
+  static const MethodChannel _ch = MethodChannel('ab_telecom/updater');
+
+  static void listen(void Function(String status, int progress, String message) onEvent) {
+    if (kIsWeb) return;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'onUpdateEvent' && call.arguments is Map) {
+        final m = Map<String, dynamic>.from(call.arguments as Map);
+        onEvent(
+          m['status']?.toString() ?? '',
+          toIntSafe(m['progress']),
+          m['message']?.toString() ?? '',
+        );
+      }
+    });
+  }
+
+  static void clearListener() {
+    if (kIsWeb) return;
+    _ch.setMethodCallHandler(null);
+  }
+
+  static Future<void> downloadAndInstallApk(String url, String fileName) async {
+    if (kIsWeb) return;
+    await _ch.invokeMethod('downloadAndInstallApk', {'url': url, 'fileName': fileName});
   }
 }
 
@@ -165,22 +206,41 @@ class AppState extends ChangeNotifier {
 }
 
 class AppColors {
-  static const Color primaryBlue = Color(0xFF0E49B5);
-  static const Color royalBlue = Color(0xFF1565C0);
-  static const Color emerald = Color(0xFF0EA66C);
-  static const Color deepNavy = Color(0xFF0A1D3D);
+  static const Color primaryBlue = Color(0xFF1546C8);
+  static const Color royalBlue = Color(0xFF2563EB);
+  static const Color emerald = Color(0xFF0BB57D);
+  static const Color deepNavy = Color(0xFF0A1F5C);
   static const Color bkashPink = Color(0xFFE2136E);
-  static const Color nagadOrange = Color(0xFFED6B19);
-  static const Color surfaceLight = Color(0xFFF3F6FC);
-  static const Color surfaceDark = Color(0xFF091224);
-  static const Color cardDark = Color(0xFF13223D);
+  static const Color nagadOrange = Color(0xFFF36B1C);
+  static const Color gold = Color(0xFFF5B82E);
+  static const Color surfaceLight = Color(0xFFF1F5FB);
+  static const Color surfaceDark = Color(0xFF070E1E);
+  static const Color cardDark = Color(0xFF111D35);
+
+  static const LinearGradient headerGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF091B52), Color(0xFF1546C8), Color(0xFF0E7A8A)],
+  );
+
+  static const LinearGradient balanceGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF0A1D56), Color(0xFF1749CF), Color(0xFF0AA878)],
+  );
+
+  static const LinearGradient minusGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF5D0E1B), Color(0xFFB71C1C), Color(0xFF1E3A8A)],
+  );
 
   static Color cardBg(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? cardDark : Colors.white;
 
   static Color cardBorder(BuildContext context, [Color? tint]) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    if (tint != null) return tint.withAlpha(isDark ? 125 : 65);
-    return isDark ? Colors.white.withAlpha(55) : const Color(0xFFD5DFEE);
+    if (tint != null) return tint.withAlpha(isDark ? 120 : 60);
+    return isDark ? Colors.white.withAlpha(42) : const Color(0xFFD6E0F0);
   }
 }

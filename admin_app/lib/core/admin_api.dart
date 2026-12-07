@@ -99,6 +99,8 @@ class AdminApi {
   Future<Map<String, dynamic>> getPendingAlertSummary() async => Map<String, dynamic>.from((await _dio.get('/admin/alerts/pending-summary')).data);
   Future<String> testTelegram(String botToken, String chatId) async => (await _dio.post('/admin/notifications/test-telegram', data: {'telegramBotToken': botToken.trim(), 'telegramChatId': chatId.trim()})).data['message']?.toString() ?? 'Sent';
   Future<Map<String, dynamic>> exportBackup() async => Map<String, dynamic>.from((await _dio.get('/admin/backup/export')).data);
+  Future<String> restoreBackup(Map<String, dynamic> backupData, String pin) async =>
+      (await _dio.post('/admin/backup/restore', data: {'backup': backupData, 'pin': pin})).data['message']?.toString() ?? 'Restored!';
 
   Future<Map<String, dynamic>> getDashboard() async => Map<String, dynamic>.from((await _dio.get('/admin/dashboard')).data);
   Future<List<dynamic>> getServices() async => List<dynamic>.from((await _dio.get('/admin/services')).data['services'] ?? []);

@@ -118,30 +118,236 @@ export class AdminController {
       ledgerDebitTotal: debits,
       ledgerCreditTotal: credits,
       telegramEnabled: notifCfg.rows[0]?.value_json?.telegramEnabled === true,
+      dbProvider: this.db.getDbProviderInfo().provider,
+      isPermanentDb: this.db.getDbProviderInfo().isPermanent,
     };
   }
 
   @Get('backup/export')
   async exportBackup() {
-    const [settings, memberships, operators, offers, products, notices, users] = await Promise.all([
+    const [settings, services, memberships, operators, offers, products, notices, users, orders, addReqs] = await Promise.all([
       this.db.query(`SELECT setting_key, value_json FROM app_settings`),
-      this.db.query(`SELECT * FROM membership_plans`),
-      this.db.query(`SELECT * FROM operators`),
-      this.db.query(`SELECT * FROM offers`),
-      this.db.query(`SELECT * FROM shop_products`),
-      this.db.query(`SELECT * FROM notices`),
-      this.db.query(`SELECT u.id, u.full_name, u.phone, u.email, u.role, u.membership_level, u.coin_balance, u.allow_minus_balance, u.minus_limit_minor, COALESCE(a.balance_minor,0) AS balance_minor FROM users u LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type='WALLET'`),
+      this.db.query(`SELECT * FROM app_services ORDER BY sort_order ASC`),
+      this.db.query(`SELECT * FROM membership_plans ORDER BY price_minor ASC`),
+      this.db.query(`SELECT * FROM operators ORDER BY sort_order ASC`),
+      this.db.query(`SELECT * FROM offers ORDER BY created_at DESC`),
+      this.db.query(`SELECT * FROM shop_products ORDER BY created_at DESC`),
+      this.db.query(`SELECT * FROM notices ORDER BY sort_order ASC`),
+      this.db.query(`SELECT u.id, u.full_name, u.phone, u.email, u.password_hash, u.pin_hash, u.role, u.membership_level, u.coin_balance, u.allow_minus_balance, u.minus_limit_minor, u.is_active, u.created_at, COALESCE(a.balance_minor, 0) AS balance_minor FROM users u LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'`),
+      this.db.query(`SELECT id, order_no, user_id, order_type, provider, target_phone, amount_minor, discount_minor, member_discount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, created_at FROM service_orders ORDER BY created_at DESC LIMIT 500`),
+      this.db.query(`SELECT id, user_id, gateway, sender_number, amount_minor, trx_id, status, admin_note, created_at FROM add_balance_requests ORDER BY created_at DESC LIMIT 300`),
     ]);
     return {
       exportedAt: new Date().toISOString(),
-      version: '4.0.0',
+      version: '5.0.0',
+      counts: {
+        users: users.rows.filter((u) => u.role === 'USER').length,
+        operators: operators.rows.length,
+        offers: offers.rows.length,
+        products: products.rows.length,
+        notices: notices.rows.length,
+        orders: orders.rows.length,
+        addBalanceRequests: addReqs.rows.length,
+      },
       settings: settings.rows,
+      services: services.rows,
       memberships: memberships.rows,
       operators: operators.rows,
       offers: offers.rows,
       products: products.rows,
       notices: notices.rows,
-      usersSummary: users.rows,
+      users: users.rows,
+      orders: orders.rows,
+      addBalanceRequests: addReqs.rows,
+    };
+  }
+
+  @Post('backup/restore')
+  async restoreBackup(@Req() req: any, @Body() body: any) {
+    await this.requireAdminPin(req.user.sub, body.pin);
+    const data = body.backup;
+    if (!data || typeof data !== 'object') {
+      throw new BadRequestException('সঠিক ব্যাকআপ JSON ফাইল দিন');
+    }
+
+    const restored = { settings: 0, memberships: 0, operators: 0, offers: 0, products: 0, notices: 0, users: 0, orders: 0 };
+
+    await this.db.withTransaction(async (client) => {
+      if (Array.isArray(data.settings)) {
+        for (const s of data.settings) {
+          if (!s.setting_key || s.setting_key === 'schema_version') continue;
+          await client.query(
+            `INSERT INTO app_settings (setting_key, value_json, updated_at) VALUES ($1, $2::jsonb, NOW())
+             ON CONFLICT (setting_key) DO UPDATE SET value_json = $2::jsonb, updated_at = NOW()`,
+            [s.setting_key, JSON.stringify(s.value_json || {})],
+          );
+          restored.settings += 1;
+        }
+      }
+
+      if (Array.isArray(data.services)) {
+        for (const sv of data.services) {
+          if (!sv.code) continue;
+          await client.query(
+            `INSERT INTO app_services (code, title, icon_key, sort_order, is_active, is_custom_slot, config_json)
+             VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)
+             ON CONFLICT (code) DO UPDATE SET title=$2, icon_key=$3, sort_order=$4, is_active=$5, config_json=$7::jsonb`,
+            [sv.code, sv.title || sv.code, sv.icon_key || 'apps', Number(sv.sort_order || 0), sv.is_active !== false, Boolean(sv.is_custom_slot), JSON.stringify(sv.config_json || {})],
+          );
+        }
+      }
+
+      if (Array.isArray(data.memberships)) {
+        for (const m of data.memberships) {
+          if (!m.code) continue;
+          await client.query(
+            `INSERT INTO membership_plans (code, title, price_minor, recharge_commission_pct, mbanking_charge_pct, mbanking_commission_pct, offer_commission_pct, shop_commission_pct, offer_extra_discount_minor, icon_key, benefits_json)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+             ON CONFLICT (code) DO UPDATE SET title=$2, price_minor=$3, recharge_commission_pct=$4, mbanking_charge_pct=$5, mbanking_commission_pct=$6, offer_commission_pct=$7, shop_commission_pct=$8, offer_extra_discount_minor=$9`,
+            [m.code, m.title || m.code, Math.round(Number(m.price_minor || 0)), Number(m.recharge_commission_pct || 0), Number(m.mbanking_charge_pct || 0), Number(m.mbanking_commission_pct || 0), Number(m.offer_commission_pct || 0), Number(m.shop_commission_pct || 0), Math.round(Number(m.offer_extra_discount_minor || 0)), m.icon_key || 'crown', JSON.stringify(m.benefits_json || [])],
+          );
+          restored.memberships += 1;
+        }
+      }
+
+      const opIdMap = new Map<string, string>();
+      if (Array.isArray(data.operators)) {
+        for (const op of data.operators) {
+          if (!op.code) continue;
+          const opRes = await client.query(
+            `INSERT INTO operators (id, code, name, logo_url, brand_color, is_active, sort_order)
+             VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (code) DO UPDATE SET name=$3, logo_url=$4, brand_color=$5, is_active=$6, sort_order=$7
+             RETURNING id`,
+            [op.id || null, op.code, op.name || op.code, op.logo_url || '', op.brand_color || '#1565C0', op.is_active !== false, Number(op.sort_order || 0)],
+          );
+          if (op.id) opIdMap.set(op.id, opRes.rows[0].id);
+          restored.operators += 1;
+        }
+      }
+
+      if (Array.isArray(data.offers)) {
+        for (const f of data.offers) {
+          const resolvedOpId = opIdMap.get(f.operator_id) || f.operator_id;
+          if (!resolvedOpId || !f.name) continue;
+          await client.query(
+            `INSERT INTO offers (id, operator_id, offer_type, name, price_minor, discount_minor, sell_price_minor, coin_reward, validity_days, image_url, description, is_top, is_active, extra_commission_json)
+             VALUES (COALESCE($1::uuid, gen_random_uuid()), $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb)
+             ON CONFLICT (id) DO UPDATE SET operator_id=$2::uuid, offer_type=$3, name=$4, price_minor=$5, discount_minor=$6, sell_price_minor=$7, coin_reward=$8, validity_days=$9, description=$11, is_top=$12, is_active=$13`,
+            [f.id || null, resolvedOpId, f.offer_type || 'Internet', f.name, Math.round(Number(f.price_minor || 0)), Math.round(Number(f.discount_minor || 0)), Math.round(Number(f.sell_price_minor || f.price_minor || 100)), Math.round(Number(f.coin_reward || 0)), Math.round(Number(f.validity_days || 30)), f.image_url || '', f.description || '', Boolean(f.is_top), f.is_active !== false, JSON.stringify(f.extra_commission_json || { PREMIUM: 0, PRO: 0 })],
+          );
+          restored.offers += 1;
+        }
+      }
+
+      if (Array.isArray(data.products)) {
+        for (const p of data.products) {
+          if (!p.name) continue;
+          const pPrice = Math.round(Number(p.price_minor || 0));
+          const pDisc = Math.round(Number(p.discount_minor || 0));
+          const pSell = Math.max(100, pPrice - pDisc);
+          await client.query(
+            `INSERT INTO shop_products (id, name, description, price_minor, discount_minor, sell_price_minor, image_url, stock, coin_reward, is_active)
+             VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (id) DO UPDATE SET name=$2, description=$3, price_minor=$4, discount_minor=$5, sell_price_minor=$6, image_url=$7, stock=$8, coin_reward=$9, is_active=$10`,
+            [p.id || null, p.name, p.description || '', pPrice, pDisc, pSell, p.image_url || '', Math.round(Number(p.stock || 0)), Math.round(Number(p.coin_reward || 0)), p.is_active !== false],
+          );
+          restored.products += 1;
+        }
+      }
+
+      if (Array.isArray(data.notices)) {
+        for (const n of data.notices) {
+          if (!n.title) continue;
+          await client.query(
+            `INSERT INTO notices (id, title, body, is_active, sort_order)
+             VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5)
+             ON CONFLICT (id) DO UPDATE SET title=$2, body=$3, is_active=$4, sort_order=$5`,
+            [n.id || null, n.title, n.body || '', n.is_active !== false, Number(n.sort_order || 0)],
+          );
+          restored.notices += 1;
+        }
+      }
+
+      const defaultPwHash = await bcrypt.hash('User@123456', 10);
+      const defaultPinHash = await bcrypt.hash('1234', 10);
+      const userIdMap = new Map<string, string>();
+      const usersList = Array.isArray(data.users) ? data.users : Array.isArray(data.usersSummary) ? data.usersSummary : [];
+      for (const u of usersList) {
+        if (u.role === 'ADMIN' || !u.phone) continue;
+        const exist = await client.query(`SELECT id FROM users WHERE phone = $1 LIMIT 1`, [u.phone]);
+        let uid: string;
+        if (exist.rowCount > 0) {
+          uid = exist.rows[0].id;
+          await client.query(
+            `UPDATE users SET full_name=$1, membership_level=$2, coin_balance=$3, allow_minus_balance=$4, minus_limit_minor=$5, is_active=$6 WHERE id=$7`,
+            [u.full_name || 'User', u.membership_level || 'PREMIUM', Math.round(Number(u.coin_balance || 0)), Boolean(u.allow_minus_balance), Math.round(Number(u.minus_limit_minor || 0)), u.is_active !== false, uid],
+          );
+        } else {
+          const ins = await client.query(
+            `INSERT INTO users (id, full_name, email, phone, password_hash, pin_hash, role, membership_level, coin_balance, allow_minus_balance, minus_limit_minor, is_active)
+             VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, 'USER', $7, $8, $9, $10, $11)
+             RETURNING id`,
+            [u.id || null, u.full_name || 'User', u.email || `${u.phone}@abtelecom.app`, u.phone, u.password_hash || defaultPwHash, u.pin_hash || defaultPinHash, u.membership_level || 'PREMIUM', Math.round(Number(u.coin_balance || 0)), Boolean(u.allow_minus_balance), Math.round(Number(u.minus_limit_minor || 0)), u.is_active !== false],
+          );
+          uid = ins.rows[0].id;
+        }
+        if (u.id) userIdMap.set(u.id, uid);
+
+        const targetBal = Math.round(Number(u.balance_minor || 0));
+        const wallet = await this.ledger.getOrCreateUserWallet(client, uid);
+        const diff = targetBal - wallet.balance_minor;
+        if (diff !== 0) {
+          const sysClearing = await this.ledger.getSystemAccountId(client, 'SYS_CASH_CLEARING');
+          await this.ledger.postDoubleEntry(client, {
+            debitAccountId: diff > 0 ? sysClearing : wallet.id,
+            creditAccountId: diff > 0 ? wallet.id : sysClearing,
+            amountMinor: Math.abs(diff),
+            txType: 'BACKUP_RESTORE_BALANCE',
+            description: `Restored balance for ${u.phone}`,
+          });
+        }
+        restored.users += 1;
+      }
+
+      if (Array.isArray(data.orders)) {
+        for (const o of data.orders) {
+          const resolvedUid = userIdMap.get(o.user_id) || o.user_id;
+          if (!resolvedUid || !o.id) continue;
+          const uExists = await client.query(`SELECT id FROM users WHERE id = $1 LIMIT 1`, [resolvedUid]);
+          if (uExists.rowCount === 0) continue;
+          await client.query(
+            `INSERT INTO service_orders (id, order_no, user_id, order_type, provider, target_phone, amount_minor, discount_minor, member_discount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, meta_json, created_at)
+             VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, COALESCE($16::timestamptz, NOW()))
+             ON CONFLICT (id) DO NOTHING`,
+            [o.id, Number(o.order_no || 1001), resolvedUid, o.order_type || 'RECHARGE', o.provider || '', o.target_phone || '', Math.round(Number(o.amount_minor || 0)), Math.round(Number(o.discount_minor || 0)), Math.round(Number(o.member_discount_minor || 0)), Math.round(Number(o.commission_minor || 0)), Math.round(Number(o.cost_minor || 0)), Math.round(Number(o.coin_reward || 0)), o.status || 'COMPLETE', o.trnx_note || '', JSON.stringify(o.meta_json || {}), o.created_at || null],
+          );
+          restored.orders += 1;
+        }
+        await client.query(`SELECT setval('order_no_seq', GREATEST(1001, COALESCE((SELECT MAX(order_no) FROM service_orders), 1000) + 1), false)`);
+      }
+
+      if (Array.isArray(data.addBalanceRequests)) {
+        for (const r of data.addBalanceRequests) {
+          const resolvedUid = userIdMap.get(r.user_id) || r.user_id;
+          if (!resolvedUid || !r.id) continue;
+          const uExists = await client.query(`SELECT id FROM users WHERE id = $1 LIMIT 1`, [resolvedUid]);
+          if (uExists.rowCount === 0) continue;
+          await client.query(
+            `INSERT INTO add_balance_requests (id, user_id, gateway, sender_number, amount_minor, trx_id, status, admin_note, created_at)
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, COALESCE($9::timestamptz, NOW()))
+             ON CONFLICT (id) DO NOTHING`,
+            [r.id, resolvedUid, r.gateway || 'bKash', r.sender_number || '', Math.max(100, Math.round(Number(r.amount_minor || 100))), r.trx_id || 'RESTORED', r.status || 'COMPLETE', r.admin_note || '', r.created_at || null],
+          );
+        }
+      }
+    });
+
+    await this.logAudit(req.user.sub, 'RESTORE_BACKUP', 'SYSTEM', 'FULL', restored);
+    return {
+      success: true,
+      restored,
+      message: `রিস্টোর সফল! ইউজার: ${restored.users}, অফার: ${restored.offers}, শপ: ${restored.products}, অর্ডার: ${restored.orders}, নোটিশ: ${restored.notices}`,
     };
   }
 
@@ -578,6 +784,7 @@ export class AdminController {
               u.failed_attempts, u.locked_until, u.is_active, u.created_at,
               COALESCE(a.balance_minor, 0) AS balance_minor
        FROM users u LEFT JOIN accounts a ON a.user_id = u.id AND a.account_type = 'WALLET'
+       WHERE u.role = 'USER'
        ORDER BY u.created_at DESC LIMIT 300`,
     );
     return { users: res.rows };
@@ -644,6 +851,10 @@ export class AdminController {
 
   @Patch('users/:id')
   async updateUserByAdmin(@Req() req: any, @Param('id') id: string, @Body() body: any) {
+    const chkAdmin = await this.db.query(`SELECT role FROM users WHERE id = $1`, [id]);
+    if (chkAdmin.rows[0]?.role === 'ADMIN' && body.isActive === false) {
+      throw new BadRequestException('অ্যাডমিন অ্যাকাউন্ট সাসপেন্ড করা যাবে না');
+    }
     if (body.unlock) await this.db.query(`UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1`, [id]);
     if (body.resetDeviceLock) await this.db.query(`UPDATE users SET device_lock = FALSE, bound_device_id = NULL WHERE id = $1`, [id]);
     if (body.newPassword && String(body.newPassword).length >= 6) {

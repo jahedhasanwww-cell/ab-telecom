@@ -8,12 +8,14 @@ export class HealthController {
   @Get()
   async health() {
     const ok = await this.db.checkHealth().catch(() => false);
-    return { status: ok ? 'OK' : 'DEGRADED', database: ok ? 'UP' : 'DOWN', service: 'AB Telecom API v4' };
+    const dbInfo = this.db.getDbProviderInfo();
+    return { status: ok ? 'OK' : 'DEGRADED', database: ok ? 'UP' : 'DOWN', dbProvider: dbInfo.provider, isPermanentDb: dbInfo.isPermanent, service: 'AB Telecom API v5' };
   }
 
   @Get('readiness')
   async readiness() {
     const ok = await this.db.checkHealth().catch(() => false);
-    return { status: ok ? 'READY' : 'NOT_READY', database: ok ? 'UP' : 'DOWN', version: '4.0.0', timestamp: new Date().toISOString() };
+    const dbInfo = this.db.getDbProviderInfo();
+    return { status: ok ? 'READY' : 'NOT_READY', database: ok ? 'UP' : 'DOWN', dbProvider: dbInfo.provider, isPermanentDb: dbInfo.isPermanent, version: '5.0.0', timestamp: new Date().toISOString() };
   }
 }

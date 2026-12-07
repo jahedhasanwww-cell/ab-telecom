@@ -1,13 +1,12 @@
-# AB Telecom v4 — Complete Fintech Suite
+# AB Telecom v5 — Final Flagship Production Suite
 
-## What's New in v4
-1. **Zero Data Loss Guarantee:** Non-destructive SQL schema migrations (`ADD COLUMN IF NOT EXISTS` only) + One-Click JSON Database Backup in Admin Settings.
-2. **Offline / Background Notifications (Both Apps):** Native Android `AlertSyncService` (`dataSync` Foreground Service) + crisp pure-white `ic_stat_notify.png` status-bar icons + Firebase FCM + Telegram Backup Bot.
-3. **Per-User Minus Balance & Custom Limit:** Admin can enable `Allow Minus Balance` and set a custom `Max Minus Limit (৳)` per user. Negative balances show clearly in red (`-৳`) with a Dashboard **Total Minus Due** card.
-4. **Bright Executive Admin Logo:** Vibrant Royal-Blue/Cyan + Radiant Gold Shield logo.
-5. **Receipt Photo Capture (Camera & Gallery):** Admin can attach a receipt photo on Approve; Users can view and pinch-to-zoom it inside their History Receipt modal.
-6. **Bidirectional Order Status (`Complete <-> Cancel`):** Admin can reverse a Completed order to Cancelled (auto-refund + coin reversal) AND re-approve a Cancelled order to Complete.
-7. **Full Discount Breakdown & My Shop Discounts:** Regular Price, Offer/Shop Discount, Membership Discount (% + flat ৳5 Pro Offer Discount), and Final Payable shown in both User & Admin apps.
-8. **Strict 11-Digit Phone Validation & 30s Duplicate Guard:** Prevents invalid numbers and accidental double-tap orders.
-9. **First-Time Interactive User Guide:** Step-by-step onboarding slides on first login (re-openable anytime from Menu).
-10. **Dynamic User App Branding, Notice Edit, User Search/Filter, Organized 4-Section Settings & Persistent Keystore Signing.**
+## What's New in v5
+1. **Direct In-App APK Auto-Update (No ZIP, No Manual Links):**
+   - GitHub Actions automatically publishes raw `.apk` files (`ab-telecom-user.apk` & `ab-telecom-admin.apk`) to GitHub Releases with auto-incremented version (`5.0.<run_number>`).
+   - Tapping **Check for Update** in either User or Admin App downloads the `.apk` directly inside the app with a live progress bar and launches Android's native installer seamlessly.
+2. **Complete Flagship UI/UX Redesign (Both Apps):**
+   - Curved multi-stop gradient top headers, floating pill bottom navigation docks with animated glowing pills, radiant gradient folder icons, metallic Balance Card, crisp Dark & Light themes, and unified Material 3 styling.
+3. **Complete Data Safety — Permanent DB Indicator + Full Backup & Restore:**
+   - Live **Neon.tech Permanent DB** vs **Render Temp DB** status indicator right on the Admin Dashboard and `/health/readiness`.
+   - Full **Export Backup** (saves `.json` directly to phone **Downloads** + copies to clipboard) AND full atomic **Restore Backup** (pick `.json` file from Downloads or paste from clipboard + Admin PIN verification).
+   - Admin account self-protection: Admin never appears in the user list and cannot be accidentally suspended.

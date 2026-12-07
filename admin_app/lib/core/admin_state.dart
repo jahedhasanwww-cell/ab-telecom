@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const String kAdminVersion = '4.0.0';
+const String kAdminVersion = String.fromEnvironment('APP_VERSION', defaultValue: '5.0.0');
 
 int toIntSafe(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;
@@ -20,6 +20,19 @@ double toDoubleSafe(dynamic v, [double fallback = 0.0]) {
   if (v is double) return v;
   if (v is num) return v.toDouble();
   return double.tryParse(v.toString()) ?? fallback;
+}
+
+bool isNewerVersion(String latest, String current) {
+  final a = latest.replaceAll(RegExp(r'[^0-9.]'), '').split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  final b = current.replaceAll(RegExp(r'[^0-9.]'), '').split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  final maxLen = a.length > b.length ? a.length : b.length;
+  for (int i = 0; i < maxLen; i++) {
+    final va = i < a.length ? a[i] : 0;
+    final vb = i < b.length ? b[i] : 0;
+    if (va > vb) return true;
+    if (va < vb) return false;
+  }
+  return false;
 }
 
 Future<String?> pickImageAsDataUri(ImageSource source) async {
@@ -87,24 +100,75 @@ class NativeAdminNotifier {
   }
 }
 
+class NativeAdminUpdater {
+  static const MethodChannel _ch = MethodChannel('ab_telecom/updater');
+
+  static void listen(void Function(String status, int progress, String message) onEvent) {
+    if (kIsWeb) return;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'onUpdateEvent' && call.arguments is Map) {
+        final m = Map<String, dynamic>.from(call.arguments as Map);
+        onEvent(m['status']?.toString() ?? '', toIntSafe(m['progress']), m['message']?.toString() ?? '');
+      }
+    });
+  }
+
+  static void clearListener() {
+    if (kIsWeb) return;
+    _ch.setMethodCallHandler(null);
+  }
+
+  static Future<void> downloadAndInstallApk(String url, String fileName) async {
+    if (kIsWeb) return;
+    await _ch.invokeMethod('downloadAndInstallApk', {'url': url, 'fileName': fileName});
+  }
+
+  static Future<String?> saveBackupFile(String fileName, String content) async {
+    if (kIsWeb) return null;
+    try {
+      final res = await _ch.invokeMethod('saveBackupFile', {'fileName': fileName, 'content': content});
+      return res?.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> pickBackupFile() async {
+    if (kIsWeb) return null;
+    try {
+      final res = await _ch.invokeMethod('pickBackupFile');
+      final text = res?.toString() ?? '';
+      return text.isNotEmpty ? text : null;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class AdminColors {
-  static const Color navy = Color(0xFF0C2461);
-  static const Color brightBlue = Color(0xFF1455FF);
-  static const Color cyan = Color(0xFF00C2FF);
+  static const Color navy = Color(0xFF0A2264);
+  static const Color brightBlue = Color(0xFF154FE0);
+  static const Color cyan = Color(0xFF06B6D4);
   static const Color indigo = Color(0xFF4F46E5);
-  static const Color gold = Color(0xFFFFCA28);
-  static const Color emerald = Color(0xFF10B981);
-  static const Color surfaceLight = Color(0xFFF3F6FB);
-  static const Color surfaceDark = Color(0xFF0A162E);
-  static const Color cardDark = Color(0xFF132446);
+  static const Color gold = Color(0xFFF5B82E);
+  static const Color emerald = Color(0xFF0BB57D);
+  static const Color surfaceLight = Color(0xFFF1F5FB);
+  static const Color surfaceDark = Color(0xFF070F22);
+  static const Color cardDark = Color(0xFF111E38);
+
+  static const LinearGradient headerGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF091D54), Color(0xFF154FE0), Color(0xFF0E7490)],
+  );
 
   static Color cardBg(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? cardDark : Colors.white;
 
   static Color cardBorder(BuildContext context, [Color? tint]) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    if (tint != null) return tint.withAlpha(isDark ? 140 : 80);
-    return isDark ? Colors.white.withAlpha(55) : const Color(0xFFD0DBEC);
+    if (tint != null) return tint.withAlpha(isDark ? 125 : 70);
+    return isDark ? Colors.white.withAlpha(42) : const Color(0xFFD5DFEE);
   }
 }
 

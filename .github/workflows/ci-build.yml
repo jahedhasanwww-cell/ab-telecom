@@ -1,4 +1,4 @@
-name: AB Telecom CI Build (Backend + User APK + Admin APK + Admin Web)
+name: AB Telecom CI Build & Auto-Release (v5)
 
 on:
   push:
@@ -9,6 +9,9 @@ on:
         description: 'Backend API Base URL'
         required: false
         default: 'https://ab-telecom-api.onrender.com/api/v1'
+
+permissions:
+  contents: write
 
 jobs:
   build-backend:
@@ -38,7 +41,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Configure Android Project & Optional Persistent Signing
+      - name: Configure Android Project & Persistent Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -55,6 +58,9 @@ jobs:
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
+          --build-name=5.0.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+          --dart-define=APP_VERSION=5.0.${{ github.run_number }}
           --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
@@ -75,7 +81,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Configure Android Project & Optional Persistent Signing
+      - name: Configure Android Project & Persistent Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -92,6 +98,9 @@ jobs:
       - run: flutter pub get
       - run: >
           flutter build apk --release --obfuscate --split-debug-info=build/symbols
+          --build-name=5.0.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+          --dart-define=APP_VERSION=5.0.${{ github.run_number }}
           --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
@@ -114,8 +123,36 @@ jobs:
       - run: flutter pub get
       - run: >
           flutter build web --release --no-wasm-dry-run
+          --dart-define=APP_VERSION=5.0.${{ github.run_number }}
           --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://ab-telecom-api.onrender.com/api/v1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ab-telecom-admin-web
           path: admin_app/build/web
+
+  publish-direct-apk-release:
+    needs: [build-backend, build-user-apk, build-admin-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-telecom-user-app-apk
+          path: release_apks/user
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-telecom-admin-app-apk
+          path: release_apks/admin
+      - name: Publish Raw Direct APK Release to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mv release_apks/user/app-release.apk release_apks/ab-telecom-user.apk
+          mv release_apks/admin/app-release.apk release_apks/ab-telecom-admin.apk
+          TAG="v5.0.${{ github.run_number }}"
+          gh release create "$TAG" \
+            release_apks/ab-telecom-user.apk \
+            release_apks/ab-telecom-admin.apk \
+            --title "AB Telecom $TAG" \
+            --notes "Direct APK Auto-Update Release (No ZIP). Built automatically from main branch." \
+            --latest || gh release upload "$TAG" release_apks/ab-telecom-user.apk release_apks/ab-telecom-admin.apk --clobber

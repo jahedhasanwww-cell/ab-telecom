@@ -56,14 +56,62 @@ class _AbTelecomAdminAppState extends State<AbTelecomAdminApp> with WidgetsBindi
     }
   }
 
+  ThemeData _buildTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorSchemeSeed: AdminColors.brightBlue,
+      scaffoldBackgroundColor: isDark ? AdminColors.surfaceDark : AdminColors.surfaceLight,
+      appBarTheme: const AppBarTheme(
+        elevation: 0,
+        titleTextStyle: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800, color: Colors.white),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          elevation: 2,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        elevation: isDark ? 0 : 2,
+        color: isDark ? AdminColors.cardDark : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: isDark ? Colors.white.withAlpha(35) : const Color(0xFFDCE5F2)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: isDark ? const Color(0xFF152645) : Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: isDark ? Colors.white.withAlpha(45) : const Color(0xFFCBD5E1)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AdminColors.brightBlue, width: 1.8),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'AB Telecom Admin',
       debugShowCheckedModeBanner: false,
       themeMode: widget.state.themeMode,
-      theme: ThemeData(useMaterial3: true, colorSchemeSeed: AdminColors.brightBlue, scaffoldBackgroundColor: AdminColors.surfaceLight),
-      darkTheme: ThemeData(useMaterial3: true, brightness: Brightness.dark, colorSchemeSeed: AdminColors.brightBlue, scaffoldBackgroundColor: AdminColors.surfaceDark),
+      theme: _buildTheme(Brightness.light),
+      darkTheme: _buildTheme(Brightness.dark),
       home: _showSplash
           ? AdminSplashScreen(onDone: () => setState(() => _showSplash = false))
           : !_loggedIn

@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../core/admin_api.dart';
 import '../core/admin_state.dart';
+import '../widgets/admin_update_dialog.dart';
 
 class BalanceGatewayScreen extends StatefulWidget {
   final AdminApi api;
@@ -900,7 +900,7 @@ class _UserDetailHistoryScreenState extends State<UserDetailHistoryScreen> {
   Widget _miniBox(String label, String val, Color c) => Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: c.withAlpha(36), borderRadius: BorderRadius.circular(12), border: Border.all(color: c)), child: Column(children: [Text(label, style: const TextStyle(fontSize: 10.5), textAlign: TextAlign.center), const SizedBox(height: 4), FittedBox(child: Text(val, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)))])));
 }
 
-// CLEANLY ORGANIZED 4-SECTION ADMIN SETTINGS TAB!
+// CLEANLY ORGANIZED 4-SECTION ADMIN SETTINGS TAB (v5: Direct In-App Update + Full Backup & Restore!)
 class AdminSettingsTab extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -919,12 +919,10 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
   final _chatIdCtrl = TextEditingController();
   final _coinRateCtrl = TextEditingController(text: '1.0');
   final _minCoinsCtrl = TextEditingController(text: '50');
-  final _latestVerCtrl = TextEditingController(text: kAdminVersion);
-  final _userApkCtrl = TextEditingController();
-  final _adminApkCtrl = TextEditingController();
   bool _tgEnabled = false;
   bool _adminDeviceLock = false;
   bool _loading = true;
+  bool _backupBusy = false;
 
   @override
   void initState() {
@@ -946,28 +944,148 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       final coin = st['coin_settings'] ?? {};
       _coinRateCtrl.text = '${toDoubleSafe(coin['coinRateBdt'], 1.0)}';
       _minCoinsCtrl.text = '${toIntSafe(coin['minWithdrawCoins'], 50)}';
-      final upd = st['app_update'] ?? {};
-      _latestVerCtrl.text = upd['latestVersion']?.toString() ?? kAdminVersion;
-      _userApkCtrl.text = upd['userApkUrl']?.toString() ?? '';
-      _adminApkCtrl.text = upd['adminApkUrl']?.toString() ?? '';
       _adminDeviceLock = (res[1])['deviceLock'] == true;
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _exportBackup() async {
+    setState(() => _backupBusy = true);
     try {
       final data = await widget.api.exportBackup();
       final jsonStr = const JsonEncoder.withIndent('  ').convert(data);
+      final now = DateTime.now();
+      final ts = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
+      final fileName = 'ab_telecom_backup_$ts.json';
+
       await Clipboard.setData(ClipboardData(text: jsonStr));
+      final savedPath = await NativeAdminUpdater.saveBackupFile(fileName, jsonStr);
+      final counts = data['counts'] is Map ? Map<String, dynamic>.from(data['counts']) : {};
+      final kb = (jsonStr.length / 1024).toStringAsFixed(1);
+
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('সম্পূর্ণ ডেটাবেস ব্যাকআপ JSON কপি হয়েছে! (${(jsonStr.length / 1024).toStringAsFixed(1)} KB)'), backgroundColor: AdminColors.emerald),
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('সম্পূর্ণ ব্যাকআপ সফল ✅'),
+            content: Text(
+              'সাইজ: $kb KB\n'
+              'ইউজার: ${counts['users'] ?? 0} | অফার: ${counts['offers'] ?? 0} | শপ: ${counts['products'] ?? 0} | অর্ডার: ${counts['orders'] ?? 0}\n\n'
+              '${savedPath != null ? "ফোনে সেভ হয়েছে:\n$savedPath\n\n" : ""}'
+              'সম্পূর্ণ ব্যাকআপটি আপনার ক্লিপবোর্ডেও কপি করা হয়েছে। যেকোনো সময় "ব্যাকআপ রিস্টোর" বাটন থেকে সব ডাটা ফিরিয়ে আনতে পারবেন।',
+            ),
+            actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('ঠিক আছে'))],
+          ),
         );
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
     }
+  }
+
+  void _openRestoreDialog() {
+    final jsonCtrl = TextEditingController();
+    final pinCtrl = TextEditingController();
+    bool restoring = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('ব্যাকআপ রিস্টোর করুন (Restore Data)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('আগে সেভ করা ব্যাকআপ .json ফাইলটি সিলেক্ট করুন অথবা ক্লিপবোর্ড থেকে পেস্ট করুন:', style: TextStyle(fontSize: 12.5)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.folder_open_rounded, size: 17),
+                        label: const Text('ফাইল (.json)', style: TextStyle(fontSize: 12)),
+                        onPressed: () async {
+                          final picked = await NativeAdminUpdater.pickBackupFile();
+                          if (picked != null && picked.isNotEmpty) {
+                            setS(() => jsonCtrl.text = picked);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.content_paste_rounded, size: 17),
+                        label: const Text('পেস্ট করুন', style: TextStyle(fontSize: 12)),
+                        onPressed: () async {
+                          final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                          if (clip?.text != null && clip!.text!.isNotEmpty) {
+                            setS(() => jsonCtrl.text = clip.text!);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: jsonCtrl,
+                  maxLines: 4,
+                  decoration: const InputDecoration(labelText: 'Backup JSON ডেটা', hintText: '{"version":"5.0.0", ...}', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: pinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'নিরাপত্তার জন্য অ্যাডমিন PIN দিন *', border: OutlineInputBorder()),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: restoring ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
+              icon: const Icon(Icons.restore_rounded, size: 18),
+              onPressed: restoring
+                  ? null
+                  : () async {
+                      final raw = jsonCtrl.text.trim();
+                      if (raw.isEmpty || pinCtrl.text.trim().length < 4) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('সঠিক ব্যাকআপ JSON এবং অ্যাডমিন PIN দিন'), backgroundColor: Colors.red));
+                        return;
+                      }
+                      Map<String, dynamic> parsed;
+                      try {
+                        parsed = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+                      } catch (_) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('JSON ফরম্যাট সঠিক নয়! পুরো ব্যাকআপ ফাইলটি দিন।'), backgroundColor: Colors.red));
+                        return;
+                      }
+                      setS(() => restoring = true);
+                      try {
+                        final msg = await widget.api.restoreBackup(parsed, pinCtrl.text.trim());
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AdminColors.emerald, duration: const Duration(seconds: 5)));
+                        _load();
+                      } catch (e) {
+                        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+                      } finally {
+                        if (ctx.mounted) setS(() => restoring = false);
+                      }
+                    },
+              label: restoring ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Restore Now'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _updateCredentialsDialog() {
@@ -1018,10 +1136,10 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // SECTION 1: APP BRANDING & AUTO-UPDATE
+        // SECTION 1: APP BRANDING & DIRECT IN-APP AUTO-UPDATE
         _sectionCard(
           icon: Icons.palette_rounded,
-          title: widget.state.t('১. ইউজার অ্যাপ ব্র্যান্ডিং ও আপডেট', '1. User App Branding & Updates'),
+          title: widget.state.t('১. ইউজার অ্যাপ ব্র্যান্ডিং ও অটো-আপডেট', '1. Branding & Direct Auto-Update'),
           children: [
             if (_brandLogoCtrl.text.trim().isNotEmpty)
               Center(child: Padding(padding: const EdgeInsets.only(bottom: 10), child: ClipOval(child: SizedBox(width: 68, height: 68, child: buildAdminDynamicImage(_brandLogoCtrl.text, fit: BoxFit.cover))))),
@@ -1049,35 +1167,24 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
               ),
             ),
             const Divider(height: 24),
-            TextField(controller: _latestVerCtrl, decoration: const InputDecoration(labelText: 'Latest Release Version (e.g. 4.0.0)', border: OutlineInputBorder())),
-            const SizedBox(height: 8),
-            TextField(controller: _userApkCtrl, decoration: const InputDecoration(labelText: 'User APK Direct Download URL (GitHub Release)', border: OutlineInputBorder())),
-            const SizedBox(height: 8),
-            TextField(controller: _adminApkCtrl, decoration: const InputDecoration(labelText: 'Admin APK Direct Download URL (Optional)', border: OutlineInputBorder())),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      await widget.api.updateSetting('app_update', {'latestVersion': _latestVerCtrl.text.trim(), 'userApkUrl': _userApkCtrl.text.trim(), 'adminApkUrl': _adminApkCtrl.text.trim()});
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Update links saved!')));
-                    },
-                    child: const Text('Save Update Links'),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: AdminColors.emerald.withAlpha(24), borderRadius: BorderRadius.circular(14), border: Border.all(color: AdminColors.emerald.withAlpha(90))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('ডিরেক্ট ইন-অ্যাপ অটো-আপডেট (No ZIP / No Link)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                  const SizedBox(height: 4),
+                  Text('কোনো লিংক বসাতে হবে না—GitHub-এ নতুন আপডেট পুশ হলে ইউজার ও অ্যাডমিন উভয় অ্যাপেই সরাসরি APK ডাউনলোড ও ইনস্টল হবে।', style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
+                  const SizedBox(height: 10),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
+                    icon: const Icon(Icons.system_update_rounded, size: 19),
+                    label: const Text('Check for Admin Update (v$kAdminVersion)', style: TextStyle(fontWeight: FontWeight.w800)),
+                    onPressed: () => showDialog(context: context, barrierDismissible: false, builder: (_) => AdminInAppUpdateDialog(api: widget.api, state: widget.state)),
                   ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.system_update, size: 17),
-                  label: const Text('Check v$kAdminVersion'),
-                  onPressed: () async {
-                    final gh = await widget.api.checkGithubRelease();
-                    final url = _adminApkCtrl.text.trim().isNotEmpty ? _adminApkCtrl.text.trim() : (gh?['html_url']?.toString() ?? '');
-                    if (url.isNotEmpty) { final u = Uri.tryParse(url); if (u != null) await launchUrl(u, mode: LaunchMode.externalApplication); }
-                    else if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('আপনি সর্বশেষ ভার্সন v$kAdminVersion ব্যবহার করছেন।')));
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -1095,11 +1202,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
               value: widget.state.bgAlertsEnabled,
               onChanged: (v) async {
                 await widget.state.setBgAlertsEnabled(v);
-                if (v) {
-                  await NativeAdminNotifier.startBackgroundService(AdminApi.baseUrl, widget.api.token);
-                } else {
-                  await NativeAdminNotifier.stopBackgroundService();
-                }
+                if (v) { await NativeAdminNotifier.startBackgroundService(AdminApi.baseUrl, widget.api.token); } else { await NativeAdminNotifier.stopBackgroundService(); }
               },
             ),
             OutlinedButton.icon(
@@ -1128,10 +1231,10 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
         ),
         const SizedBox(height: 12),
 
-        // SECTION 3: COIN EXCHANGE RATE & DATABASE BACKUP
+        // SECTION 3: COIN RATE + FULL BACKUP & RESTORE
         _sectionCard(
-          icon: Icons.monetization_on_rounded,
-          title: widget.state.t('৩. কয়েন রেট ও ডেটাবেস ব্যাকআপ', '3. Coin Rate & Data Backup'),
+          icon: Icons.cloud_sync_rounded,
+          title: widget.state.t('৩. কয়েন রেট, ব্যাকআপ ও রিস্টোর', '3. Coin Rate, Backup & Restore'),
           children: [
             TextField(controller: _coinRateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '1 Coin = কত টাকা (৳)? (যেমন: 1.0 বা 0.5)', border: OutlineInputBorder())),
             const SizedBox(height: 8),
@@ -1148,10 +1251,29 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 child: const Text('Save Coin Rate', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
             ),
-            const Divider(height: 22),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(icon: const Icon(Icons.backup_rounded), label: const Text('One-Click ডেটাবেস ব্যাকআপ কপি করুন (JSON)'), onPressed: _exportBackup),
+            const Divider(height: 24),
+            const Text('সম্পূর্ণ ডেটাবেস ব্যাকআপ ও রিস্টোর (Users, Balance, Offers, Shop, Orders)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.brightBlue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                    icon: const Icon(Icons.backup_rounded, size: 18),
+                    label: _backupBusy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('ব্যাকআপ সেভ', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                    onPressed: _backupBusy ? null : _exportBackup,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                    icon: const Icon(Icons.restore_rounded, size: 18),
+                    label: const Text('রিস্টোর করুন', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                    onPressed: _openRestoreDialog,
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1196,11 +1318,11 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
   Widget _sectionCard({required IconData icon, required String title, required List<Widget> children}) {
     return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: AdminColors.cardBorder(context))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: AdminColors.cardBorder(context))),
       child: ExpansionTile(
         initiallyExpanded: true,
-        leading: CircleAvatar(backgroundColor: AdminColors.brightBlue.withAlpha(32), child: Icon(icon, color: AdminColors.gold, size: 22)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+        leading: Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(gradient: AdminColors.headerGradient, borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: AdminColors.gold, size: 20)),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5)),
         childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         children: children,
       ),

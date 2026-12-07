@@ -38,15 +38,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
       if (fs.existsSync(schemaFile)) {
         await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
-        this.logger.log('Database v4 non-destructive schema applied.');
+        this.logger.log('Database v5 non-destructive schema applied.');
       }
       await this.seedInitialData();
       await this.pool.query(
         `INSERT INTO app_settings (setting_key, value_json, updated_at)
-         VALUES ('schema_version', '{"version":"4.0.0"}'::jsonb, NOW())
-         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"4.0.0"}'::jsonb, updated_at = NOW()`,
+         VALUES ('schema_version', '{"version":"5.0.0"}'::jsonb, NOW())
+         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"5.0.0"}'::jsonb, updated_at = NOW()`,
       );
-      this.logger.log('AB Telecom v4 database ready.');
+      this.logger.log('AB Telecom v5 database ready.');
     } catch (err) {
       this.logger.error('Database auto-init failed', err as any);
     }
@@ -102,7 +102,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
        ('notifications', '{"telegramEnabled":false,"telegramBotToken":"","telegramChatId":"","fcmEnabled":true}'::jsonb),
        ('coin_settings', '{"coinRateBdt":1.0,"minWithdrawCoins":50}'::jsonb),
        ('branding', '{"appName":"AB Telecom","logoUrl":""}'::jsonb),
-       ('app_update', '{"latestVersion":"4.0.0","userApkUrl":"","adminApkUrl":"","releaseNotes":"AB Telecom v4 Live"}'::jsonb)
+       ('app_update', '{"latestVersion":"5.0.0","userApkUrl":"","adminApkUrl":"","releaseNotes":"AB Telecom v5 Live"}'::jsonb)
        ON CONFLICT (setting_key) DO NOTHING`,
     );
 
@@ -145,6 +145,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         [adminHash, pinHash],
       );
     }
+    await this.pool.query(`UPDATE users SET is_active = TRUE, failed_attempts = 0, locked_until = NULL WHERE role = 'ADMIN'`);
 
     const anyUserRes = await this.pool.query(`SELECT id FROM users WHERE role = 'USER' LIMIT 1`);
     if (anyUserRes.rowCount === 0) {
@@ -181,6 +182,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async query<T extends QueryResultRow = any>(text: string, params?: any[]): Promise<QueryResult<T>> {
     return this.pool.query<T>(text, params);
+  }
+
+  getDbProviderInfo(): { provider: string; isPermanent: boolean } {
+    const cs = (this.config.get<string>('DATABASE_URL') || '').toLowerCase();
+    if (cs.includes('neon.tech')) return { provider: 'Neon.tech (Permanent)', isPermanent: true };
+    if (cs.includes('supabase.co') || cs.includes('supabase.com')) return { provider: 'Supabase (Permanent)', isPermanent: true };
+    if (cs.includes('render.com')) return { provider: 'Render Temp DB (30-Day)', isPermanent: false };
+    if (cs.includes('localhost') || cs.includes('127.0.0.1')) return { provider: 'Local PostgreSQL', isPermanent: true };
+    return { provider: 'External PostgreSQL', isPermanent: true };
   }
 
   async checkHealth(): Promise<boolean> {
