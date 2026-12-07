@@ -1067,54 +1067,6 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                   ),
                 ),
                 const SizedBox(width: 8),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        // 2. PIN Auto-Lock Timer Card (Fixes instant lock!)
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [const Icon(Icons.timer_rounded, color: AdminColors.gold), const SizedBox(width: 8), Text(widget.state.t('অ্যাডমিন PIN অটো-লক টাইমার', 'Admin PIN Auto-Lock Timer'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))]),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    {'m': 0, 'l': 'অফ (Off)'},
-                    {'m': 5, 'l': '৫ মিনিট'},
-                    {'m': 15, 'l': '১৫ মিনিট'},
-                    {'m': 30, 'l': '৩০ মিনিট'},
-                  ].map((opt) {
-                    final m = opt['m'] as int;
-                    return ChoiceChip(
-                      selected: widget.state.autoLockMinutes == m,
-                      label: Text(opt['l'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      onSelected: (_) => widget.state.setAutoLockMinutes(m),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(icon: const Icon(Icons.lock_rounded, size: 18), label: const Text('এখনই লক করুন (Lock Now)'), onPressed: widget.onManualLock),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        // 3. Zero-Miss Notification Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [const Icon(Icons.notifications_active_rounded, color: AdminColors.gold), const SizedBox(width: 8), Expanded(child: Text(widget.state.t('জিরো-মিস নোটিফিকেশন (৩-স্তর)', 'Zero-Miss Notifications (3-Layer)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))]),
-                const SizedBox(height: 8),
-                const Text('• Layer 1: Native Android System Bar Alert + Sound (Active)\n• Layer 2: Firebase FCM Ready\n• Layer 3: Backup Telegram Bot Alert', style: TextStyle(fontSize: 12.5)),
-                const SizedBox(height: 10),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.system_update, size: 17),
                   label: const Text('Check v$kAdminVersion'),
@@ -1124,39 +1076,6 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                     if (url.isNotEmpty) { final u = Uri.tryParse(url); if (u != null) await launchUrl(u, mode: LaunchMode.externalApplication); }
                     else if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('আপনি সর্বশেষ ভার্সন v$kAdminVersion ব্যবহার করছেন।')));
                   },
-                ),
-                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Enable Telegram Backup Alert', style: TextStyle(fontWeight: FontWeight.w700)), value: _tgEnabled, onChanged: (v) => setState(() => _tgEnabled = v)),
-                TextField(controller: _botTokenCtrl, decoration: const InputDecoration(labelText: 'Telegram Bot Token (@BotFather)', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                TextField(controller: _chatIdCtrl, decoration: const InputDecoration(labelText: 'Your Telegram Chat ID (@userinfobot)', border: OutlineInputBorder())),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
-                        onPressed: () async {
-                          await widget.api.updateSetting('notifications', {'telegramEnabled': _tgEnabled, 'telegramBotToken': _botTokenCtrl.text.trim(), 'telegramChatId': _chatIdCtrl.text.trim(), 'fcmEnabled': true});
-                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Notification settings saved!')));
-                        },
-                        child: const Text('Save Alert'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          try {
-                            final msg = await widget.api.testTelegram(_botTokenCtrl.text, _chatIdCtrl.text);
-                            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AdminColors.emerald));
-                          } catch (e) {
-                            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-                          }
-                        },
-                        child: const Text('Test Telegram'),
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
