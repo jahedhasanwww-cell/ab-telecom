@@ -83,6 +83,11 @@ class ProviderLogoBadge extends StatelessWidget {
       bg2 = const Color(0xFFE65100);
       icon = Icons.local_offer_rounded;
       tag = 'Offer';
+    } else if (t == 'MEMBERSHIP' || p.contains('membership')) {
+      bg = const Color(0xFF6D28D9);
+      bg2 = const Color(0xFFC026D3);
+      icon = Icons.workspace_premium_rounded;
+      tag = 'VIP';
     } else if (t == 'WITHDRAWAL') {
       bg = const Color(0xFFD97706);
       bg2 = const Color(0xFFB45309);

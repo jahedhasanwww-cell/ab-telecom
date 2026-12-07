@@ -1,12 +1,13 @@
-# AB Telecom v5 — Final Flagship Production Suite
+# AB Telecom v7 — Bank-Grade Security Hardened & Fraud-Protected Edition
 
-## What's New in v5
-1. **Direct In-App APK Auto-Update (No ZIP, No Manual Links):**
-   - GitHub Actions automatically publishes raw `.apk` files (`ab-telecom-user.apk` & `ab-telecom-admin.apk`) to GitHub Releases with auto-incremented version (`5.0.<run_number>`).
-   - Tapping **Check for Update** in either User or Admin App downloads the `.apk` directly inside the app with a live progress bar and launches Android's native installer seamlessly.
-2. **Complete Flagship UI/UX Redesign (Both Apps):**
-   - Curved multi-stop gradient top headers, floating pill bottom navigation docks with animated glowing pills, radiant gradient folder icons, metallic Balance Card, crisp Dark & Light themes, and unified Material 3 styling.
-3. **Complete Data Safety — Permanent DB Indicator + Full Backup & Restore:**
-   - Live **Neon.tech Permanent DB** vs **Render Temp DB** status indicator right on the Admin Dashboard and `/health/readiness`.
-   - Full **Export Backup** (saves `.json` directly to phone **Downloads** + copies to clipboard) AND full atomic **Restore Backup** (pick `.json` file from Downloads or paste from clipboard + Admin PIN verification).
-   - Admin account self-protection: Admin never appears in the user list and cannot be accidentally suspended.
+## Security & Finance Upgrades in v7
+1. **Zero Hardcoded JWT Secrets:** Eliminated default fallback strings; uses `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` env vars with cryptographically random 48-byte database-persisted runtime keys as safe fallback.
+2. **Real-Time Session Revocation (`token_version`):** Suspending a user, changing passwords, or tapping **Logout All Devices** invalidates all active tokens across every device immediately.
+3. **PIN Brute-Force Protection (User & Admin):** 5 wrong PIN attempts trigger a 30-minute lockout plus an instant Telegram Security Alert.
+4. **API Rate Limiting & Split Payload Limits:** Sliding-window rate limiter on auth & API routes + strict 1MB JSON limit on normal routes.
+5. **Real Two-Step Login Enforcement:** Users with Two-Step enabled must enter their secret PIN during login.
+6. **Idempotency-Key Deduplication:** Unique `X-Idempotency-Key` header prevents millisecond-level double charges.
+7. **Native Android Keystore AES-256-GCM Token Vault:** Auth tokens are encrypted at rest inside Android's hardware-backed Keystore.
+8. **Native Fingerprint / Biometric Unlock & `FLAG_SECURE`:** Biometric unlock on Admin PIN screen + Screenshot/Screen-Recording blocking.
+9. **Maintenance Mode Kill-Switch & Per-Order / Daily User Limits:** 1-tap emergency pause and customizable spend ceilings.
+10. **Auto Daily Telegram Backup File + Manual Send + Suspicious Activity Alerts + Profit & Loss (P&L) Dashboard.**

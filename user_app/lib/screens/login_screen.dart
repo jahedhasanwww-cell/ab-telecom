@@ -45,6 +45,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _loadPublic() async {
     try {
+      widget.api.warmUpServer();
       final pub = await widget.api.getPublicConfig();
       if (mounted) {
         widget.state.updatePublic(pub);
@@ -53,16 +54,54 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {}
   }
 
-  Future<void> _login() async {
+  Future<void> _login({String? twoStepPin}) async {
     setState(() { _loading = true; _error = null; });
     try {
-      await widget.api.login(_phoneCtrl.text, _passCtrl.text);
+      final res = await widget.api.login(_phoneCtrl.text, _passCtrl.text, pin: twoStepPin);
+      if (res['requiresPin'] == true) {
+        if (mounted) {
+          setState(() => _loading = false);
+          _showTwoStepPinDialog(res['message']?.toString() ?? 'Two-Step PIN দিন');
+        }
+        return;
+      }
       widget.onLoggedIn();
     } catch (e) {
       setState(() => _error = widget.api.extractError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _showTwoStepPinDialog(String msg) {
+    final pinCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Row(children: [const Icon(Icons.verified_user_rounded, color: AppColors.primaryBlue), const SizedBox(width: 8), Text(widget.state.t('টু-স্টেপ ভেরিফিকেশন', 'Two-Step Verification'))]),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(msg, style: const TextStyle(fontSize: 13)),
+            const SizedBox(height: 12),
+            TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, maxLength: 6, decoration: InputDecoration(labelText: widget.state.t('আপনার গোপন PIN কোড', 'Your Secret PIN'), border: const OutlineInputBorder())),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(widget.state.t('বাতিল', 'Cancel'))),
+          ElevatedButton(
+            onPressed: () {
+              final p = pinCtrl.text.trim();
+              if (p.length < 4) return;
+              Navigator.pop(ctx);
+              _login(twoStepPin: p);
+            },
+            child: Text(widget.state.t('যাচাই করুন', 'Verify')),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openUrl(String url) async {
@@ -149,7 +188,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)), elevation: 3),
                       onPressed: _loading ? null : _login,
-                      child: _loading ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)) : Text(widget.state.t('লগইন করুন', 'Login'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      child: _loading ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)), const SizedBox(width: 10), Text(widget.state.t('সার্ভার কানেক্ট হচ্ছে...', 'Connecting...'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))]) : Text(widget.state.t('লগইন করুন', 'Login'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
                   ),
                   const SizedBox(height: 14),

@@ -386,6 +386,13 @@ class _HomeShellState extends State<HomeShell> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (widget.state.maintenanceMode)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.all(13),
+                    decoration: BoxDecoration(color: Colors.orange.withAlpha(32), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.orange, width: 1.3)),
+                    child: Row(children: [const Icon(Icons.engineering_rounded, color: Colors.orange, size: 24), const SizedBox(width: 10), Expanded(child: Text(widget.state.maintenanceMessage.isNotEmpty ? widget.state.maintenanceMessage : widget.state.t('মেইনটেন্যান্স মোড চালু আছে। সাময়িকভাবে নতুন অর্ডার বন্ধ।', 'Maintenance Mode active.'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Colors.deepOrange)))]),
+                  ),
                 Text(widget.state.t('কুইক লিংক', 'Quick Services'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 12),
                 Row(
@@ -574,6 +581,22 @@ class _HomeShellState extends State<HomeShell> {
           ),
           ListTile(leading: const Icon(Icons.language_rounded, color: AppColors.emerald), title: Text(widget.state.isBangla ? 'ভাষা: বাংলা (Switch to EN)' : 'Language: English (বাংলায় দেখুন)'), onTap: () => widget.state.toggleLanguage()),
           ListTile(leading: Icon(widget.state.themeMode == ThemeMode.dark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, color: Colors.indigo), title: Text(widget.state.themeMode == ThemeMode.dark ? 'Light Mode' : 'Dark Mode'), onTap: () => widget.state.toggleTheme()),
+          ListTile(
+            leading: const Icon(Icons.phonelink_erase_rounded, color: Colors.deepOrange),
+            title: Text(widget.state.t('সব ডিভাইস থেকে লগআউট', 'Logout All Devices'), style: const TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w700)),
+            onTap: () async {
+              Navigator.pop(context);
+              try {
+                await NativeNotifier.stopBackgroundService();
+                final msg = await widget.api.logoutAllDevices();
+                widget.state.noticeShownThisSession = false;
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                widget.onLogout();
+              } catch (e) {
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+              }
+            },
+          ),
           ListTile(leading: const Icon(Icons.logout_rounded, color: Colors.redAccent), title: Text(widget.state.t('লগআউট', 'Logout'), style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800)), onTap: () async { Navigator.pop(context); await NativeNotifier.stopBackgroundService(); await widget.api.logout(); widget.state.noticeShownThisSession = false; widget.onLogout(); }),
         ],
       ),

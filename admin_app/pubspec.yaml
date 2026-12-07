@@ -1,0 +1,26 @@
+name: ab_telecom_admin_app
+description: AB Telecom Admin Panel v7 - Bright Executive Fintech Control Center
+publish_to: 'none'
+version: 7.0.0+7
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  dio: ^5.7.0
+  shared_preferences: ^2.3.3
+  image_picker: ^1.1.2
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/admin_logo.png
+    - assets/images/app_icon.png

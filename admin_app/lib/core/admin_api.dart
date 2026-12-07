@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'admin_state.dart';
 
 class AdminApi {
   static const String baseUrl = String.fromEnvironment(
@@ -31,7 +33,21 @@ class AdminApi {
 
   Future<void> init() async {
     final sp = await SharedPreferences.getInstance();
-    _token = sp.getString('ab_admin_token');
+    if (!kIsWeb) {
+      final enc = await NativeAdminSecurity.readSecure('ab_admin_token');
+      if (enc.isNotEmpty) {
+        _token = enc;
+      } else {
+        final legacy = sp.getString('ab_admin_token') ?? '';
+        if (legacy.isNotEmpty) {
+          _token = legacy;
+          await NativeAdminSecurity.saveSecure('ab_admin_token', legacy);
+          await sp.remove('ab_admin_token');
+        }
+      }
+    } else {
+      _token = sp.getString('ab_admin_token');
+    }
     String? dev = sp.getString('ab_admin_device_id');
     if (dev == null) {
       final rnd = Random();
@@ -47,8 +63,15 @@ class AdminApi {
 
   Future<void> logout() async {
     _token = null;
+    await NativeAdminSecurity.deleteSecure('ab_admin_token');
     final sp = await SharedPreferences.getInstance();
     await sp.remove('ab_admin_token');
+  }
+
+  Future<String> logoutAllDevices() async {
+    final res = await _dio.post('/auth/logout-all');
+    await logout();
+    return res.data['message']?.toString() ?? 'Logged out from all devices';
   }
 
   String extractError(Object e) {
@@ -85,8 +108,13 @@ class AdminApi {
     final data = Map<String, dynamic>.from(res.data);
     if (data['user']?['role'] != 'ADMIN') throw Exception('শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করা যাবে');
     _token = data['accessToken'];
-    final sp = await SharedPreferences.getInstance();
-    await sp.setString('ab_admin_token', _token!);
+    if (!kIsWeb && await NativeAdminSecurity.saveSecure('ab_admin_token', _token!)) {
+      final sp = await SharedPreferences.getInstance();
+      await sp.remove('ab_admin_token');
+    } else {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString('ab_admin_token', _token!);
+    }
     return data;
   }
 
@@ -99,6 +127,9 @@ class AdminApi {
   Future<Map<String, dynamic>> getPendingAlertSummary() async => Map<String, dynamic>.from((await _dio.get('/admin/alerts/pending-summary')).data);
   Future<String> testTelegram(String botToken, String chatId) async => (await _dio.post('/admin/notifications/test-telegram', data: {'telegramBotToken': botToken.trim(), 'telegramChatId': chatId.trim()})).data['message']?.toString() ?? 'Sent';
   Future<Map<String, dynamic>> exportBackup() async => Map<String, dynamic>.from((await _dio.get('/admin/backup/export')).data);
+  Future<Map<String, dynamic>> getProfitLossReport({String? from, String? to}) async =>
+      Map<String, dynamic>.from((await _dio.get('/admin/reports/pnl', queryParameters: {if (from != null) 'from': from, if (to != null) 'to': to})).data);
+  Future<String> sendBackupToTelegramNow() async => (await _dio.post('/admin/backup/send-telegram')).data['message']?.toString() ?? 'Sent!';
   Future<String> restoreBackup(Map<String, dynamic> backupData, String pin) async =>
       (await _dio.post('/admin/backup/restore', data: {'backup': backupData, 'pin': pin})).data['message']?.toString() ?? 'Restored!';
 

@@ -201,7 +201,7 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
                                             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('${r['gateway']} • TrxID: ${r['trx_id']}', style: const TextStyle(fontWeight: FontWeight.w800)), Text(widget.state.bdt(r['amount_minor']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: AdminColors.emerald))]),
                                             const SizedBox(height: 4),
                                             Text('User: ${r['user_name']} (${r['user_phone']}) • Sender: ${r['sender_number']}'),
-                                            Text('Status: ${r['status']} • ${(r['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first}', style: TextStyle(color: pending ? Colors.orange : AdminColors.emerald, fontWeight: FontWeight.w700, fontSize: 12)),
+                                            Text('Status: ${r['status']} • ${formatDhakaTime(r['created_at'])}', style: TextStyle(color: pending ? Colors.orange : AdminColors.emerald, fontWeight: FontWeight.w700, fontSize: 12)),
                                             if (pending) ...[
                                               const SizedBox(height: 10),
                                               Row(children: [Expanded(child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white), onPressed: () => _approveDialog(r), child: const Text('Approve (PIN)'))), const SizedBox(width: 10), Expanded(child: OutlinedButton(style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent), onPressed: () async { await widget.api.cancelAddBalance(r['id'].toString(), 'Invalid TrxID'); _load(); }, child: const Text('Reject')))]),
@@ -227,7 +227,7 @@ class _BalanceGatewayScreenState extends State<BalanceGatewayScreen> {
                                       child: ListTile(
                                         leading: const CircleAvatar(backgroundColor: AdminColors.emerald, child: Icon(Icons.arrow_upward_rounded, color: Colors.white)),
                                         title: Text('${s['user_name']} (${s['user_phone']})', style: const TextStyle(fontWeight: FontWeight.w800)),
-                                        subtitle: Text('${s['trnx_note'] ?? ''}\n${(s['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first}'),
+                                        subtitle: Text('${s['trnx_note'] ?? ''}\n${formatDhakaTime(s['created_at'])}'),
                                         trailing: Text(widget.state.bdt(s['amount_minor']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: AdminColors.gold)),
                                       ),
                                     );
@@ -521,7 +521,7 @@ class _DeviceAuditScreenState extends State<DeviceAuditScreen> {
             : TabBarView(
                 children: [
                   ListView.builder(padding: const EdgeInsets.all(14), itemCount: _devices.length, itemBuilder: (_, i) { final d = _devices[i]; return Card(child: ListTile(leading: const Icon(Icons.smartphone_rounded, color: AdminColors.gold), title: Text('${d['full_name']} (${d['phone']})'), subtitle: Text('${d['device_name']} • IP: ${d['last_ip']}'), trailing: TextButton(onPressed: () async { await widget.api.updateUser(d['user_id'].toString(), {'resetDeviceLock': true, 'unlock': true}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Device Lock reset & Account unlocked!'))); }, child: const Text('Reset Lock')))); }),
-                  ListView.builder(padding: const EdgeInsets.all(14), itemCount: _logs.length, itemBuilder: (_, i) { final l = _logs[i]; return Card(child: ListTile(leading: const Icon(Icons.security_rounded, color: AdminColors.emerald), title: Text(l['action']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), subtitle: Text('${l['target_type']}: ${l['target_id']}\n${l['created_at']?.toString().split('.').first ?? ''}'))); }),
+                  ListView.builder(padding: const EdgeInsets.all(14), itemCount: _logs.length, itemBuilder: (_, i) { final l = _logs[i]; return Card(child: ListTile(leading: const Icon(Icons.security_rounded, color: AdminColors.emerald), title: Text(l['action']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), subtitle: Text('${l['target_type']}: ${l['target_id']}\n${formatDhakaTime(l['created_at'])}'))); }),
                 ],
               ),
       ),
@@ -537,10 +537,11 @@ class UsersManagerTab extends StatefulWidget {
   const UsersManagerTab({super.key, required this.api, required this.state, this.initialFilter = 'ALL'});
 
   @override
-  State<UsersManagerTab> createState() => _UsersManagerTabState();
+  State<UsersManagerTab> createState() => UsersManagerTabState();
 }
 
-class _UsersManagerTabState extends State<UsersManagerTab> {
+class UsersManagerTabState extends State<UsersManagerTab> {
+  Future<void> reload() => _load();
   List<dynamic> _users = [];
   bool _loading = true;
   String _search = '';
@@ -878,7 +879,7 @@ class _UserDetailHistoryScreenState extends State<UserDetailHistoryScreen> {
                               final h = Map<String, dynamic>.from(history[i]);
                               final tp = h['order_type']?.toString() ?? '';
                               final isAdd = tp == 'ADD_BALANCE' || tp == 'ADMIN_RECEIVE' || tp == 'TRANSFER_IN';
-                              final dt = (h['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first;
+                              final dt = formatDhakaTime(h['created_at']);
                               return Card(
                                 margin: const EdgeInsets.only(bottom: 8),
                                 child: ListTile(
@@ -900,7 +901,7 @@ class _UserDetailHistoryScreenState extends State<UserDetailHistoryScreen> {
   Widget _miniBox(String label, String val, Color c) => Expanded(child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: c.withAlpha(36), borderRadius: BorderRadius.circular(12), border: Border.all(color: c)), child: Column(children: [Text(label, style: const TextStyle(fontSize: 10.5), textAlign: TextAlign.center), const SizedBox(height: 4), FittedBox(child: Text(val, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)))])));
 }
 
-// CLEANLY ORGANIZED 4-SECTION ADMIN SETTINGS TAB (v5: Direct In-App Update + Full Backup & Restore!)
+// CLEANLY ORGANIZED 4-SECTION ADMIN SETTINGS TAB (v7: Kill-Switch, Limits, Auto Telegram Backup, Biometric, FLAG_SECURE & Logout All!)
 class AdminSettingsTab extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
@@ -919,8 +920,17 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
   final _chatIdCtrl = TextEditingController();
   final _coinRateCtrl = TextEditingController(text: '1.0');
   final _minCoinsCtrl = TextEditingController(text: '50');
+  final _maintMsgCtrl = TextEditingController(text: 'সার্ভার রক্ষণাবেক্ষণের কাজ চলছে। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+  final _maxRechCtrl = TextEditingController(text: '5000');
+  final _maxMbankCtrl = TextEditingController(text: '25000');
+  final _maxTransCtrl = TextEditingController(text: '50000');
+  final _dailyLimCtrl = TextEditingController(text: '100000');
+
   bool _tgEnabled = false;
   bool _adminDeviceLock = false;
+  bool _maintenanceMode = false;
+  bool _autoDailyBackup = true;
+  bool _secAlertsTg = true;
   bool _loading = true;
   bool _backupBusy = false;
 
@@ -944,9 +954,36 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       final coin = st['coin_settings'] ?? {};
       _coinRateCtrl.text = '${toDoubleSafe(coin['coinRateBdt'], 1.0)}';
       _minCoinsCtrl.text = '${toIntSafe(coin['minWithdrawCoins'], 50)}';
+      final sec = st['security_controls'] ?? {};
+      _maintenanceMode = sec['maintenanceMode'] == true;
+      _maintMsgCtrl.text = sec['maintenanceMessage']?.toString() ?? 'সার্ভার রক্ষণাবেক্ষণের কাজ চলছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
+      _maxRechCtrl.text = (toDoubleSafe(sec['maxRechargeMinor'], 500000) / 100).toStringAsFixed(0);
+      _maxMbankCtrl.text = (toDoubleSafe(sec['maxMbankingMinor'], 2500000) / 100).toStringAsFixed(0);
+      _maxTransCtrl.text = (toDoubleSafe(sec['maxTransferMinor'], 5000000) / 100).toStringAsFixed(0);
+      _dailyLimCtrl.text = (toDoubleSafe(sec['dailyUserLimitMinor'], 10000000) / 100).toStringAsFixed(0);
+      _autoDailyBackup = sec['autoDailyTelegramBackup'] != false;
+      _secAlertsTg = sec['securityAlertsTelegram'] != false;
       _adminDeviceLock = (res[1])['deviceLock'] == true;
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _saveSecurityControls() async {
+    try {
+      await widget.api.updateSetting('security_controls', {
+        'maintenanceMode': _maintenanceMode,
+        'maintenanceMessage': _maintMsgCtrl.text.trim(),
+        'maxRechargeMinor': ((double.tryParse(_maxRechCtrl.text.trim()) ?? 5000) * 100).round(),
+        'maxMbankingMinor': ((double.tryParse(_maxMbankCtrl.text.trim()) ?? 25000) * 100).round(),
+        'maxTransferMinor': ((double.tryParse(_maxTransCtrl.text.trim()) ?? 50000) * 100).round(),
+        'dailyUserLimitMinor': ((double.tryParse(_dailyLimCtrl.text.trim()) ?? 100000) * 100).round(),
+        'autoDailyTelegramBackup': _autoDailyBackup,
+        'securityAlertsTelegram': _secAlertsTg,
+      });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('সিকিউরিটি ও লিমিট সেটিংস সেভ হয়েছে ✅'), backgroundColor: AdminColors.emerald));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    }
   }
 
   Future<void> _exportBackup() async {
@@ -972,12 +1009,24 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
               'সাইজ: $kb KB\n'
               'ইউজার: ${counts['users'] ?? 0} | অফার: ${counts['offers'] ?? 0} | শপ: ${counts['products'] ?? 0} | অর্ডার: ${counts['orders'] ?? 0}\n\n'
               '${savedPath != null ? "ফোনে সেভ হয়েছে:\n$savedPath\n\n" : ""}'
-              'সম্পূর্ণ ব্যাকআপটি আপনার ক্লিপবোর্ডেও কপি করা হয়েছে। যেকোনো সময় "ব্যাকআপ রিস্টোর" বাটন থেকে সব ডাটা ফিরিয়ে আনতে পারবেন।',
+              'সম্পূর্ণ ব্যাকআপটি আপনার ক্লিপবোর্ডেও কপি করা হয়েছে।',
             ),
             actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('ঠিক আছে'))],
           ),
         );
       }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _sendBackupTelegram() async {
+    setState(() => _backupBusy = true);
+    try {
+      final msg = await widget.api.sendBackupToTelegramNow();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AdminColors.emerald));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
     } finally {
@@ -1005,46 +1054,15 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.folder_open_rounded, size: 17),
-                        label: const Text('ফাইল (.json)', style: TextStyle(fontSize: 12)),
-                        onPressed: () async {
-                          final picked = await NativeAdminUpdater.pickBackupFile();
-                          if (picked != null && picked.isNotEmpty) {
-                            setS(() => jsonCtrl.text = picked);
-                          }
-                        },
-                      ),
-                    ),
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.folder_open_rounded, size: 17), label: const Text('ফাইল (.json)', style: TextStyle(fontSize: 12)), onPressed: () async { final picked = await NativeAdminUpdater.pickBackupFile(); if (picked != null && picked.isNotEmpty) setS(() => jsonCtrl.text = picked); })),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.content_paste_rounded, size: 17),
-                        label: const Text('পেস্ট করুন', style: TextStyle(fontSize: 12)),
-                        onPressed: () async {
-                          final clip = await Clipboard.getData(Clipboard.kTextPlain);
-                          if (clip?.text != null && clip!.text!.isNotEmpty) {
-                            setS(() => jsonCtrl.text = clip.text!);
-                          }
-                        },
-                      ),
-                    ),
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.content_paste_rounded, size: 17), label: const Text('পেস্ট করুন', style: TextStyle(fontSize: 12)), onPressed: () async { final clip = await Clipboard.getData(Clipboard.kTextPlain); if (clip?.text != null && clip!.text!.isNotEmpty) setS(() => jsonCtrl.text = clip.text!); })),
                   ],
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: jsonCtrl,
-                  maxLines: 4,
-                  decoration: const InputDecoration(labelText: 'Backup JSON ডেটা', hintText: '{"version":"5.0.0", ...}', border: OutlineInputBorder()),
-                ),
+                TextField(controller: jsonCtrl, maxLines: 4, decoration: const InputDecoration(labelText: 'Backup JSON ডেটা', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: pinCtrl,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'নিরাপত্তার জন্য অ্যাডমিন PIN দিন *', border: OutlineInputBorder()),
-                ),
+                TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'নিরাপত্তার জন্য অ্যাডমিন PIN দিন *', border: OutlineInputBorder())),
               ],
             ),
           ),
@@ -1062,10 +1080,8 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                         return;
                       }
                       Map<String, dynamic> parsed;
-                      try {
-                        parsed = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-                      } catch (_) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('JSON ফরম্যাট সঠিক নয়! পুরো ব্যাকআপ ফাইলটি দিন।'), backgroundColor: Colors.red));
+                      try { parsed = Map<String, dynamic>.from(jsonDecode(raw) as Map); } catch (_) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('JSON ফরম্যাট সঠিক নয়!'), backgroundColor: Colors.red));
                         return;
                       }
                       setS(() => restoring = true);
@@ -1136,10 +1152,56 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // SECTION 1: APP BRANDING & DIRECT IN-APP AUTO-UPDATE
+        // SECTION 1: EMERGENCY KILL-SWITCH & FRAUD LIMITS
+        _sectionCard(
+          icon: Icons.gpp_good_rounded,
+          title: widget.state.t('১. ফ্রড কন্ট্রোল, লিমিট ও মেইনটেন্যান্স', '1. Fraud Control, Limits & Kill-Switch'),
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(widget.state.t('মেইনটেন্যান্স মোড (Emergency Kill-Switch)', 'Maintenance Mode (Pause All Orders)'), style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.redAccent)),
+              subtitle: const Text('চালু করলে সব ইউজারের নতুন লেনদেন সাময়িকভাবে বন্ধ থাকবে'),
+              value: _maintenanceMode,
+              activeColor: Colors.redAccent,
+              onChanged: (v) async { setState(() => _maintenanceMode = v); await _saveSecurityControls(); },
+            ),
+            TextField(controller: _maintMsgCtrl, decoration: const InputDecoration(labelText: 'Maintenance Notice Message', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(child: TextField(controller: _maxRechCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max Recharge (৳)', border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                Expanded(child: TextField(controller: _maxMbankCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max bKash/Nagad (৳)', border: OutlineInputBorder()))),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: TextField(controller: _maxTransCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max Transfer (৳)', border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                Expanded(child: TextField(controller: _dailyLimCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Daily User Limit (৳)', border: OutlineInputBorder()))),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('দৈনিক অটো টেলিগ্রাম ব্যাকআপ', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), value: _autoDailyBackup, onChanged: (v) => setState(() => _autoDailyBackup = v)),
+            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('সন্দেহজনক কার্যকলাপ টেলিগ্রাম অ্যালার্ট', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)), value: _secAlertsTg, onChanged: (v) => setState(() => _secAlertsTg = v)),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
+                icon: const Icon(Icons.save_rounded, size: 18),
+                label: const Text('Save Fraud & Limit Controls', style: TextStyle(fontWeight: FontWeight.w800)),
+                onPressed: _saveSecurityControls,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // SECTION 2: APP BRANDING & DIRECT IN-APP AUTO-UPDATE
         _sectionCard(
           icon: Icons.palette_rounded,
-          title: widget.state.t('১. ইউজার অ্যাপ ব্র্যান্ডিং ও অটো-আপডেট', '1. Branding & Direct Auto-Update'),
+          title: widget.state.t('২. ব্র্যান্ডিং ও ডিরেক্ট অটো-আপডেট', '2. Branding & Direct Auto-Update'),
           children: [
             if (_brandLogoCtrl.text.trim().isNotEmpty)
               Center(child: Padding(padding: const EdgeInsets.only(bottom: 10), child: ClipOval(child: SizedBox(width: 68, height: 68, child: buildAdminDynamicImage(_brandLogoCtrl.text, fit: BoxFit.cover))))),
@@ -1166,56 +1228,32 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 child: const Text('Save App Name & Logo', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
             ),
-            const Divider(height: 24),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: AdminColors.emerald.withAlpha(24), borderRadius: BorderRadius.circular(14), border: Border.all(color: AdminColors.emerald.withAlpha(90))),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('ডিরেক্ট ইন-অ্যাপ অটো-আপডেট (No ZIP / No Link)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                  const SizedBox(height: 4),
-                  Text('কোনো লিংক বসাতে হবে না—GitHub-এ নতুন আপডেট পুশ হলে ইউজার ও অ্যাডমিন উভয় অ্যাপেই সরাসরি APK ডাউনলোড ও ইনস্টল হবে।', style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
-                  const SizedBox(height: 10),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
-                    icon: const Icon(Icons.system_update_rounded, size: 19),
-                    label: const Text('Check for Admin Update (v$kAdminVersion)', style: TextStyle(fontWeight: FontWeight.w800)),
-                    onPressed: () => showDialog(context: context, barrierDismissible: false, builder: (_) => AdminInAppUpdateDialog(api: widget.api, state: widget.state)),
-                  ),
-                ],
-              ),
+            const Divider(height: 22),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
+              icon: const Icon(Icons.system_update_rounded, size: 19),
+              label: const Text('Check for Admin Update (v$kAdminVersion)', style: TextStyle(fontWeight: FontWeight.w800)),
+              onPressed: () => showDialog(context: context, barrierDismissible: false, builder: (_) => AdminInAppUpdateDialog(api: widget.api, state: widget.state)),
             ),
           ],
         ),
         const SizedBox(height: 12),
 
-        // SECTION 2: OFFLINE & ZERO-MISS NOTIFICATIONS
+        // SECTION 3: NOTIFICATIONS, COIN RATE & BACKUP/RESTORE
         _sectionCard(
-          icon: Icons.notifications_active_rounded,
-          title: widget.state.t('২. অফলাইন ও জিরো-মিস নোটিফিকেশন', '2. Offline & Zero-Miss Alerts'),
+          icon: Icons.cloud_sync_rounded,
+          title: widget.state.t('৩. অ্যালার্ট, কয়েন রেট, ব্যাকআপ ও রিস্টোর', '3. Alerts, Coin Rate & Backup/Restore'),
           children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('ব্যাকগ্রাউন্ড / অফলাইন অ্যালার্ট সার্ভিস', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: const Text('অ্যাপ বন্ধ থাকলেও ফোনে রিকোয়েস্টের নোটিফিকেশন আসবে'),
               value: widget.state.bgAlertsEnabled,
               onChanged: (v) async {
                 await widget.state.setBgAlertsEnabled(v);
                 if (v) { await NativeAdminNotifier.startBackgroundService(AdminApi.baseUrl, widget.api.token); } else { await NativeAdminNotifier.stopBackgroundService(); }
               },
             ),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.notifications_active),
-              label: const Text('ফোনে টেস্ট নোটিফিকেশন পাঠান'),
-              onPressed: () async {
-                await NativeAdminNotifier.requestPermission();
-                await NativeAdminNotifier.show('AB Telecom Admin Test 🔔', 'অভিনন্দন! সাদা উজ্জ্বল আইকনসহ অফলাইন নোটিফিকেশন চালু আছে।');
-                SystemSound.play(SystemSoundType.alert);
-              },
-            ),
-            const Divider(height: 22),
-            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Telegram Backup Bot Alert', style: TextStyle(fontWeight: FontWeight.w700)), value: _tgEnabled, onChanged: (v) => setState(() => _tgEnabled = v)),
+            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Telegram Bot (Alerts + Auto Backup)', style: TextStyle(fontWeight: FontWeight.w700)), value: _tgEnabled, onChanged: (v) => setState(() => _tgEnabled = v)),
             TextField(controller: _botTokenCtrl, decoration: const InputDecoration(labelText: 'Telegram Bot Token (@BotFather)', border: OutlineInputBorder())),
             const SizedBox(height: 8),
             TextField(controller: _chatIdCtrl, decoration: const InputDecoration(labelText: 'Telegram Chat ID (@userinfobot)', border: OutlineInputBorder())),
@@ -1227,63 +1265,54 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 Expanded(child: OutlinedButton(onPressed: () async { try { final msg = await widget.api.testTelegram(_botTokenCtrl.text, _chatIdCtrl.text); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: AdminColors.emerald)); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red)); } }, child: const Text('Test Telegram'))),
               ],
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // SECTION 3: COIN RATE + FULL BACKUP & RESTORE
-        _sectionCard(
-          icon: Icons.cloud_sync_rounded,
-          title: widget.state.t('৩. কয়েন রেট, ব্যাকআপ ও রিস্টোর', '3. Coin Rate, Backup & Restore'),
-          children: [
-            TextField(controller: _coinRateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '1 Coin = কত টাকা (৳)? (যেমন: 1.0 বা 0.5)', border: OutlineInputBorder())),
-            const SizedBox(height: 8),
-            TextField(controller: _minCoinsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'সর্বনিম্ন উইথড্র কয়েন (যেমন: 50)', border: OutlineInputBorder())),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy),
-                onPressed: () async {
-                  await widget.api.updateSetting('coin_settings', {'coinRateBdt': double.tryParse(_coinRateCtrl.text.trim()) ?? 1.0, 'minWithdrawCoins': int.tryParse(_minCoinsCtrl.text.trim()) ?? 50});
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Coin Rate saved!'), backgroundColor: AdminColors.emerald));
-                },
-                child: const Text('Save Coin Rate', style: TextStyle(fontWeight: FontWeight.w800)),
-              ),
-            ),
-            const Divider(height: 24),
-            const Text('সম্পূর্ণ ডেটাবেস ব্যাকআপ ও রিস্টোর (Users, Balance, Offers, Shop, Orders)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-            const SizedBox(height: 10),
+            const Divider(height: 22),
             Row(
               children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.brightBlue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
-                    icon: const Icon(Icons.backup_rounded, size: 18),
-                    label: _backupBusy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('ব্যাকআপ সেভ', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                    onPressed: _backupBusy ? null : _exportBackup,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
-                    icon: const Icon(Icons.restore_rounded, size: 18),
-                    label: const Text('রিস্টোর করুন', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                    onPressed: _openRestoreDialog,
-                  ),
-                ),
+                Expanded(child: TextField(controller: _coinRateCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '1 Coin = ৳?', border: OutlineInputBorder()))),
+                const SizedBox(width: 8),
+                Expanded(child: TextField(controller: _minCoinsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Min Withdraw Coins', border: OutlineInputBorder()))),
               ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(width: double.infinity, child: ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.gold, foregroundColor: AdminColors.navy), onPressed: () async { await widget.api.updateSetting('coin_settings', {'coinRateBdt': double.tryParse(_coinRateCtrl.text.trim()) ?? 1.0, 'minWithdrawCoins': int.tryParse(_minCoinsCtrl.text.trim()) ?? 50}); if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Coin Rate saved!'), backgroundColor: AdminColors.emerald)); }, child: const Text('Save Coin Rate', style: TextStyle(fontWeight: FontWeight.w800)))),
+            const Divider(height: 22),
+            Row(
+              children: [
+                Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.brightBlue, foregroundColor: Colors.white), icon: const Icon(Icons.backup_rounded, size: 17), label: const Text('ফোনে ব্যাকআপ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)), onPressed: _backupBusy ? null : _exportBackup)),
+                const SizedBox(width: 8),
+                Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white), icon: const Icon(Icons.restore_rounded, size: 17), label: const Text('রিস্টোর', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)), onPressed: _openRestoreDialog)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(icon: const Icon(Icons.send_rounded, size: 17), label: const Text('এখনই টেলিগ্রামে ব্যাকআপ ফাইল পাঠান'), onPressed: _backupBusy ? null : _sendBackupTelegram),
             ),
           ],
         ),
         const SizedBox(height: 12),
 
-        // SECTION 4: SECURITY, PIN LOCK & PREFERENCES
+        // SECTION 4: BIOMETRIC, FLAG_SECURE, PIN LOCK & LOGOUT ALL
         _sectionCard(
           icon: Icons.security_rounded,
-          title: widget.state.t('৪. নিরাপত্তা, পিন লক ও লগইন', '4. Security, PIN Lock & Preferences'),
+          title: widget.state.t('৪. বায়োমেট্রিক, স্ক্রিন-প্রোটেকশন ও লগইন', '4. Biometric, Screen Lock & Sessions'),
           children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.fingerprint_rounded, color: AdminColors.gold),
+              title: const Text('ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক আনলক', style: TextStyle(fontWeight: FontWeight.w700)),
+              value: widget.state.biometricEnabled,
+              onChanged: (v) => widget.state.setBiometricEnabled(v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.no_photography_rounded, color: Colors.redAccent),
+              title: const Text('স্ক্রিনশট ও স্ক্রিন-রেকর্ডিং ব্লক (FLAG_SECURE)', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('চালু থাকলে অ্যাডমিন অ্যাপের স্ক্রিনশট নেওয়া যাবে না'),
+              value: widget.state.screenshotBlockEnabled,
+              onChanged: (v) => widget.state.setScreenshotBlockEnabled(v),
+            ),
+            const Divider(height: 18),
             Text(widget.state.t('অ্যাডমিন PIN অটো-লক টাইমার', 'Admin PIN Auto-Lock Timer'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
             const SizedBox(height: 8),
             Wrap(
@@ -1300,6 +1329,21 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
             ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.password_rounded, color: AdminColors.indigo), title: Text(widget.state.t('অ্যাডমিন নম্বর, পাসওয়ার্ড ও PIN বদলান', 'Change Admin Phone, Password & PIN')), trailing: const Icon(Icons.chevron_right), onTap: _updateCredentialsDialog),
             ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.language_rounded, color: AdminColors.emerald), title: Text(widget.state.isBangla ? 'ভাষা: বাংলা (Switch to EN)' : 'Language: English (বাংলায় দেখুন)'), onTap: () => widget.state.toggleLanguage()),
             ListTile(contentPadding: EdgeInsets.zero, leading: Icon(widget.state.themeMode == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode, color: AdminColors.gold), title: Text(widget.state.themeMode == ThemeMode.dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'), onTap: () => widget.state.toggleTheme()),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.phonelink_erase_rounded, color: Colors.deepOrange),
+              title: Text(widget.state.t('সব ডিভাইস থেকে লগআউট (Revoke All)', 'Logout All Devices'), style: const TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w800)),
+              onTap: () async {
+                try {
+                  await NativeAdminNotifier.stopBackgroundService();
+                  final msg = await widget.api.logoutAllDevices();
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                  widget.onLogout();
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+                }
+              },
+            ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.logout_rounded, color: Colors.redAccent),

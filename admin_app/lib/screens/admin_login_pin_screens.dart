@@ -146,7 +146,35 @@ class AdminPinLockScreen extends StatefulWidget {
 class _AdminPinLockScreenState extends State<AdminPinLockScreen> {
   final _pinCtrl = TextEditingController();
   bool _loading = false;
+  bool _canBio = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initBio();
+  }
+
+  Future<void> _initBio() async {
+    if (!widget.state.biometricEnabled) return;
+    final ok = await NativeAdminSecurity.canBiometric();
+    if (mounted) {
+      setState(() => _canBio = ok);
+      if (ok) {
+        Future.delayed(const Duration(milliseconds: 350), _tryBiometric);
+      }
+    }
+  }
+
+  Future<void> _tryBiometric() async {
+    final authed = await NativeAdminSecurity.authenticateBiometric(
+      title: 'AB Telecom Admin',
+      subtitle: widget.state.t('ফিঙ্গারপ্রিন্ট বা ফেস লক দিয়ে আনলক করুন', 'Unlock Admin Console with Biometrics'),
+    );
+    if (authed && mounted) {
+      widget.onUnlocked();
+    }
+  }
 
   Future<void> _verify() async {
     setState(() { _loading = true; _error = null; });
@@ -210,7 +238,24 @@ class _AdminPinLockScreenState extends State<AdminPinLockScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextButton(
+                    if (_canBio) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AdminColors.gold,
+                              side: const BorderSide(color: AdminColors.gold, width: 1.4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            icon: const Icon(Icons.fingerprint_rounded, size: 24),
+                            label: Text(widget.state.t('ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক আনলক', 'Unlock with Fingerprint / Face'), style: const TextStyle(fontWeight: FontWeight.w800)),
+                            onPressed: _tryBiometric,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      TextButton(
                       onPressed: () async {
                         await widget.api.logout();
                         widget.onForceLogout();

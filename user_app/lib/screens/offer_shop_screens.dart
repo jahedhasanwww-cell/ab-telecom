@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/api_service.dart';
 import '../core/app_state.dart';
 import '../widgets/brand_badges.dart';
+import '../widgets/request_animation_dialog.dart';
 
 Color parseHexColor(String? hex, Color fallback) {
   if (hex == null || hex.isEmpty) return fallback;
@@ -190,16 +191,21 @@ class _OfferListScreenState extends State<OfferListScreen> {
                               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন', 'Enter exact 11-digit number')), backgroundColor: Colors.red));
                               return;
                             }
+                            if (busy) return;
                             setS(() => busy = true);
-                            try {
-                              await widget.api.buyOffer(offerId: offer['id'].toString(), targetPhone: phoneCtrl.text.trim(), pin: pinCtrl.text.trim());
+                            final res = await executeAnimatedRequest(
+                              context: context,
+                              api: widget.api,
+                              state: widget.state,
+                              title: widget.state.t('অফার অর্ডার রিকোয়েস্ট', 'Offer Order'),
+                              subtitle: '${offer['name']} • ${phoneCtrl.text.trim()} • ${widget.state.formatBdt(br['finalCost'])}',
+                              accentColor: Colors.deepOrange,
+                              action: () => widget.api.buyOffer(offerId: offer['id'].toString(), targetPhone: phoneCtrl.text.trim(), pin: pinCtrl.text.trim()),
+                            );
+                            if (ctx.mounted) setS(() => busy = false);
+                            if (res != null) {
                               widget.onSuccessRefresh();
                               if (ctx.mounted) Navigator.pop(ctx);
-                              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('অফার অর্ডার সফলভাবে পাঠানো হয়েছে!', 'Offer order placed successfully!')), backgroundColor: AppColors.emerald));
-                            } catch (e) {
-                              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-                            } finally {
-                              if (ctx.mounted) setS(() => busy = false);
                             }
                           },
                     label: busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5)) : Text('${widget.state.t("কিনুন / অর্ডার করুন", "Buy Now")} • ${widget.state.formatBdt(br['finalCost'])}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
@@ -472,18 +478,23 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক ১১ ডিজিটের যোগাযোগের নম্বর দিন', 'Enter exact 11-digit phone number')), backgroundColor: Colors.red));
       return;
     }
+    if (_loading) return;
     setState(() => _loading = true);
-    try {
-      await widget.api.buyShopProduct(productId: widget.product['id'].toString(), quantity: _qty, deliveryPhone: _phoneCtrl.text.trim(), deliveryAddress: _addrCtrl.text.trim(), pin: _pinCtrl.text.trim());
-      widget.onSuccessRefresh();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('অর্ডার সফল হয়েছে! My Shop History-তে দেখুন।', 'Order placed! Check My Shop History.')), backgroundColor: AppColors.emerald));
+    final res = await executeAnimatedRequest(
+      context: context,
+      api: widget.api,
+      state: widget.state,
+      title: widget.state.t('মাই শপ অর্ডার', 'My Shop Order'),
+      subtitle: '${widget.product['name']} (x$_qty) • ${_phoneCtrl.text.trim()}',
+      accentColor: AppColors.emerald,
+      action: () => widget.api.buyShopProduct(productId: widget.product['id'].toString(), quantity: _qty, deliveryPhone: _phoneCtrl.text.trim(), deliveryAddress: _addrCtrl.text.trim(), pin: _pinCtrl.text.trim()),
+    );
+    if (mounted) {
+      setState(() => _loading = false);
+      if (res != null) {
+        widget.onSuccessRefresh();
         Navigator.pop(context);
       }
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 

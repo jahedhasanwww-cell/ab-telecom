@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const String kAdminVersion = String.fromEnvironment('APP_VERSION', defaultValue: '5.0.0');
+const String kAdminVersion = String.fromEnvironment('APP_VERSION', defaultValue: '7.0.0');
 
 int toIntSafe(dynamic v, [int fallback = 0]) {
   if (v == null) return fallback;
@@ -20,6 +20,27 @@ double toDoubleSafe(dynamic v, [double fallback = 0.0]) {
   if (v is double) return v;
   if (v is num) return v.toDouble();
   return double.tryParse(v.toString()) ?? fallback;
+}
+
+
+String formatDhakaTime(dynamic raw) {
+  final s = raw?.toString().trim() ?? '';
+  if (s.isEmpty) return '';
+  try {
+    final dt = DateTime.parse(s).toUtc().add(const Duration(hours: 6));
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final yyyy = dt.year.toString();
+    int h = dt.hour;
+    final ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12;
+    if (h == 0) h = 12;
+    final hh = h.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$dd/$mm/$yyyy $hh:$min $ampm';
+  } catch (_) {
+    return s.replaceFirst('T', ' ').split('.').first;
+  }
 }
 
 bool isNewerVersion(String latest, String current) {
@@ -100,6 +121,41 @@ class NativeAdminNotifier {
   }
 }
 
+
+class NativeAdminSecurity {
+  static const MethodChannel _ch = MethodChannel('ab_telecom/security');
+
+  static Future<void> setSecureScreen(bool enabled) async {
+    if (kIsWeb) return;
+    try { await _ch.invokeMethod('setSecureScreen', {'enabled': enabled}); } catch (_) {}
+  }
+
+  static Future<bool> saveSecure(String key, String value) async {
+    if (kIsWeb) return false;
+    try { return (await _ch.invokeMethod('saveSecure', {'key': key, 'value': value})) == true; } catch (_) { return false; }
+  }
+
+  static Future<String> readSecure(String key) async {
+    if (kIsWeb) return '';
+    try { return (await _ch.invokeMethod('readSecure', {'key': key}))?.toString() ?? ''; } catch (_) { return ''; }
+  }
+
+  static Future<void> deleteSecure(String key) async {
+    if (kIsWeb) return;
+    try { await _ch.invokeMethod('deleteSecure', {'key': key}); } catch (_) {}
+  }
+
+  static Future<bool> canBiometric() async {
+    if (kIsWeb) return false;
+    try { return (await _ch.invokeMethod('canBiometric')) == true; } catch (_) { return false; }
+  }
+
+  static Future<bool> authenticateBiometric({String title = 'AB Telecom Admin', String subtitle = 'ফিঙ্গারপ্রিন্ট বা ফেস লক দিয়ে অ্যাডমিন প্যানেল আনলক করুন'}) async {
+    if (kIsWeb) return false;
+    try { return (await _ch.invokeMethod('authenticateBiometric', {'title': title, 'subtitle': subtitle})) == true; } catch (_) { return false; }
+  }
+}
+
 class NativeAdminUpdater {
   static const MethodChannel _ch = MethodChannel('ab_telecom/updater');
 
@@ -177,6 +233,8 @@ class AdminState extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.dark;
   int autoLockMinutes = 0;
   bool bgAlertsEnabled = true;
+  bool biometricEnabled = true;
+  bool screenshotBlockEnabled = true;
   Map<String, dynamic> adminUser = {};
 
   Future<void> loadPrefs() async {
@@ -186,6 +244,9 @@ class AdminState extends ChangeNotifier {
     themeMode = dark ? ThemeMode.dark : ThemeMode.light;
     autoLockMinutes = sp.getInt('ab_admin_lock_mins') ?? 0;
     bgAlertsEnabled = sp.getBool('ab_admin_bg_alerts') ?? true;
+    biometricEnabled = sp.getBool('ab_admin_biometric') ?? true;
+    screenshotBlockEnabled = sp.getBool('ab_admin_flag_secure') ?? true;
+    await NativeAdminSecurity.setSecureScreen(screenshotBlockEnabled);
     notifyListeners();
   }
 
@@ -200,6 +261,21 @@ class AdminState extends ChangeNotifier {
     bgAlertsEnabled = val;
     final sp = await SharedPreferences.getInstance();
     await sp.setBool('ab_admin_bg_alerts', val);
+    notifyListeners();
+  }
+
+  Future<void> setBiometricEnabled(bool val) async {
+    biometricEnabled = val;
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool('ab_admin_biometric', val);
+    notifyListeners();
+  }
+
+  Future<void> setScreenshotBlockEnabled(bool val) async {
+    screenshotBlockEnabled = val;
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool('ab_admin_flag_secure', val);
+    await NativeAdminSecurity.setSecureScreen(val);
     notifyListeners();
   }
 

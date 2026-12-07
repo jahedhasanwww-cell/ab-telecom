@@ -40,6 +40,8 @@ class AdminProviderBadge extends StatelessWidget {
       bg = const Color(0xFF7B2CBF); bg2 = const Color(0xFF9D4EDD); icon = Icons.flash_on_rounded; tag = 'Skitto';
     } else if (t == 'OFFER') {
       bg = const Color(0xFFFF6D00); bg2 = const Color(0xFFE65100); icon = Icons.local_offer_rounded; tag = 'Offer';
+    } else if (t == 'MEMBERSHIP' || p.contains('membership')) {
+      bg = const Color(0xFF6D28D9); bg2 = const Color(0xFFC026D3); icon = Icons.workspace_premium_rounded; tag = 'VIP';
     } else if (t == 'WITHDRAWAL') {
       bg = const Color(0xFFD97706); bg2 = const Color(0xFFB45309); icon = Icons.monetization_on_rounded; tag = 'Coin';
     } else {

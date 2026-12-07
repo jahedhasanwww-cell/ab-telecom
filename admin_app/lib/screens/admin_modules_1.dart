@@ -502,21 +502,30 @@ class _ShopManagerScreenState extends State<ShopManagerScreen> {
   }
 }
 
-// 4. Orders & History (Brand Logos, Full Discount Breakdown, Camera/Gallery Receipt Upload on Approve, 3 Buttons, Bidirectional Complete <-> Cancel!)
+// 4. Orders & History (v6: Unified Pending Queue + Direct Add Balance Approve/Reject + Search + MEMBERSHIP Filter + BST Time + Public reload()!)
 class OrdersManagerScreen extends StatefulWidget {
   final AdminApi api;
   final AdminState state;
   final String initialStatus;
   final bool embedded;
-  const OrdersManagerScreen({super.key, required this.api, required this.state, this.initialStatus = 'PENDING', this.embedded = false});
+  final VoidCallback? onDataChanged;
+  const OrdersManagerScreen({
+    super.key,
+    required this.api,
+    required this.state,
+    this.initialStatus = 'PENDING',
+    this.embedded = false,
+    this.onDataChanged,
+  });
 
   @override
-  State<OrdersManagerScreen> createState() => _OrdersManagerScreenState();
+  State<OrdersManagerScreen> createState() => OrdersManagerScreenState();
 }
 
-class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
+class OrdersManagerScreenState extends State<OrdersManagerScreen> {
   String _status = 'PENDING';
   String _type = 'ALL';
+  String _search = '';
   DateTimeRange? _dateRange;
   List<dynamic> _orders = [];
   bool _loading = true;
@@ -528,6 +537,8 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
     _load();
   }
 
+  Future<void> reload() => _load();
+
   String _fmtDate(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<void> _pickDateRange() async {
@@ -536,9 +547,14 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
     try {
-      _orders = await widget.api.getOrders(status: _status, type: _type, from: _dateRange != null ? _fmtDate(_dateRange!.start) : null, to: _dateRange != null ? _fmtDate(_dateRange!.end) : null);
+      _orders = await widget.api.getOrders(
+        status: _status,
+        type: _type,
+        from: _dateRange != null ? _fmtDate(_dateRange!.start) : null,
+        to: _dateRange != null ? _fmtDate(_dateRange!.end) : null,
+      );
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
@@ -546,6 +562,73 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
   void _copyChip(String label, String text) {
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$label কপি হয়েছে: $text'), duration: const Duration(seconds: 1), backgroundColor: AdminColors.emerald));
+  }
+
+  void _approveAddBalanceDialog(Map<String, dynamic> req) {
+    final pinCtrl = TextEditingController();
+    final noteCtrl = TextEditingController(text: 'Verified');
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Add Balance Approve (${widget.state.bdt(req['amount_minor'])})'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('User: ${req['user_name']} (${req['user_phone']})\n${req['provider']} • ${req['trnx_note'] ?? ''}'),
+            const SizedBox(height: 12),
+            TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Admin Note', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            TextField(controller: pinCtrl, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'অ্যাডমিন PIN দিন *', border: OutlineInputBorder())),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white),
+            onPressed: () async {
+              try {
+                await widget.api.approveAddBalance(req['id'].toString(), noteCtrl.text.trim(), pinCtrl.text.trim());
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+                widget.onDataChanged?.call();
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ব্যালেন্স অ্যাপ্রুভ ও যুক্ত হয়েছে ✅'), backgroundColor: AdminColors.emerald));
+              } catch (e) {
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+              }
+            },
+            child: const Text('Approve & Credit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _rejectAddBalanceDialog(Map<String, dynamic> req) {
+    final reasonCtrl = TextEditingController(text: 'Invalid TrxID');
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Balance বাতিল করুন?'),
+        content: TextField(controller: reasonCtrl, decoration: const InputDecoration(labelText: 'বাতিলের কারণ', border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () async {
+              try {
+                await widget.api.cancelAddBalance(req['id'].toString(), reasonCtrl.text.trim());
+                if (ctx.mounted) Navigator.pop(ctx);
+                await _load();
+                widget.onDataChanged?.call();
+              } catch (e) {
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
+              }
+            },
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _actionDialog(Map<String, dynamic> order, String mode) {
@@ -611,7 +694,8 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                     await widget.api.cancelOrder(order['id'].toString(), ctrl.text.trim());
                   }
                   if (ctx.mounted) Navigator.pop(ctx);
-                  _load();
+                  await _load();
+                  widget.onDataChanged?.call();
                 } catch (e) {
                   if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
                 }
@@ -626,6 +710,21 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final q = _search.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? _orders
+        : _orders.where((raw) {
+            final o = Map<String, dynamic>.from(raw);
+            final ordNo = '#ab-${toIntSafe(o['order_no'])}';
+            return (o['target_phone']?.toString().toLowerCase().contains(q) ?? false) ||
+                (o['user_phone']?.toString().toLowerCase().contains(q) ?? false) ||
+                (o['user_name']?.toString().toLowerCase().contains(q) ?? false) ||
+                (o['provider']?.toString().toLowerCase().contains(q) ?? false) ||
+                (o['trnx_note']?.toString().toLowerCase().contains(q) ?? false) ||
+                (o['order_type']?.toString().toLowerCase().contains(q) ?? false) ||
+                ordNo.contains(q);
+          }).toList();
+
     final body = Column(
       children: [
         Padding(
@@ -633,17 +732,30 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
           child: Row(
             children: [
               Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: ['PENDING', 'PROCESSING', 'COMPLETE', 'CANCEL', 'ALL'].map((st) {
-                      return Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(selected: _status == st, label: Text(st, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)), onSelected: (_) { setState(() => _status = st); _load(); }));
-                    }).toList(),
+                child: TextField(
+                  onChanged: (v) => setState(() => _search = v),
+                  decoration: InputDecoration(
+                    hintText: widget.state.t('নম্বর, #AB-ID, নাম বা TrxID খুঁজুন...', 'Search phone, #AB-ID, user, TrxID...'),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
               ),
+              const SizedBox(width: 6),
               IconButton(tooltip: 'Date Filter', icon: Icon(Icons.date_range_rounded, color: _dateRange != null ? AdminColors.gold : null), onPressed: _pickDateRange),
             ],
+          ),
+        ),
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: ['PENDING', 'PROCESSING', 'COMPLETE', 'CANCEL', 'ALL'].map((st) {
+              return Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(selected: _status == st, label: Text(st, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)), onSelected: (_) { setState(() => _status = st); _load(); }));
+            }).toList(),
           ),
         ),
         if (_dateRange != null)
@@ -653,7 +765,7 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            children: ['ALL', 'RECHARGE', 'MBANKING', 'OFFER', 'SHOP', 'BALANCE_ADD', 'WITHDRAWAL'].map((tp) {
+            children: ['ALL', 'RECHARGE', 'MBANKING', 'OFFER', 'SHOP', 'BALANCE_ADD', 'MEMBERSHIP', 'WITHDRAWAL'].map((tp) {
               return Padding(padding: const EdgeInsets.only(right: 6), child: FilterChip(selected: _type == tp, label: Text(tp == 'BALANCE_ADD' ? 'Balance Add' : tp, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)), onSelected: (_) { setState(() => _type = tp); _load(); }));
             }).toList(),
           ),
@@ -661,22 +773,40 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : _orders.isEmpty
-                  ? Center(child: Text(widget.state.t('কোনো অর্ডার নেই', 'No orders found')))
+              : filtered.isEmpty
+                  ? RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                        children: [
+                          SizedBox(height: MediaQuery.of(context).size.height * 0.25),
+                          Center(
+                            child: Column(
+                              children: [
+                                Icon(Icons.inbox_rounded, size: 54, color: Colors.grey.shade500),
+                                const SizedBox(height: 10),
+                                Text(widget.state.t('কোনো অর্ডার বা রিকোয়েস্ট নেই', 'No orders or requests found'), style: TextStyle(color: Colors.grey.shade500, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.builder(
                         padding: const EdgeInsets.all(14),
-                        itemCount: _orders.length,
+                        itemCount: filtered.length,
                         itemBuilder: (_, i) {
-                          final o = Map<String, dynamic>.from(_orders[i]);
+                          final o = Map<String, dynamic>.from(filtered[i]);
                           final st = (o['status']?.toString() ?? 'PENDING').toUpperCase();
                           final orderNo = toIntSafe(o['order_no']);
+                          final orderType = (o['order_type']?.toString() ?? '').toUpperCase();
                           final isPending = st == 'PENDING';
                           final isProcessing = st == 'PROCESSING';
                           final isComplete = st == 'COMPLETE';
                           final isCancel = st == 'CANCEL';
-                          final isAddBalanceType = o['order_type'] == 'ADD_BALANCE' || o['order_type'] == 'ADMIN_RECEIVE';
+                          final isAddBalanceReq = orderType == 'ADD_BALANCE';
+                          final isNonEditableType = orderType == 'ADD_BALANCE' || orderType == 'ADMIN_RECEIVE' || orderType == 'MEMBERSHIP';
                           final targetNum = o['target_phone']?.toString() ?? '';
                           final rawAmt = (toDoubleSafe(o['amount_minor']) / 100).toStringAsFixed(0);
                           final discMinor = toIntSafe(o['discount_minor']);
@@ -684,7 +814,7 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                           final costMinor = toIntSafe(o['cost_minor'], toIntSafe(o['amount_minor']));
                           final coinReward = toIntSafe(o['coin_reward']);
                           final hasReceipt = (o['receipt_image']?.toString().trim() ?? '').isNotEmpty;
-                          final timeStr = (o['created_at']?.toString() ?? '').replaceFirst('T', ' ').split('.').first;
+                          final timeStr = formatDhakaTime(o['created_at']);
                           final stCol = isComplete ? AdminColors.emerald : isCancel ? Colors.redAccent : isProcessing ? Colors.blueAccent : Colors.orange;
 
                           return Card(
@@ -697,13 +827,13 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                                 children: [
                                   Row(
                                     children: [
-                                      AdminProviderBadge(provider: o['provider']?.toString() ?? '', orderType: o['order_type']?.toString() ?? '', size: 44),
+                                      AdminProviderBadge(provider: o['provider']?.toString() ?? '', orderType: orderType, size: 44),
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            Text('${orderNo > 0 ? "#AB-$orderNo • " : ""}${o['provider']} (${o['order_type']})', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                            Text('${orderNo > 0 ? "#AB-$orderNo • " : ""}${o['provider']} ($orderType)', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
                                             Text('User: ${o['user_name']} (${o['user_phone']})', style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
                                           ],
                                         ),
@@ -712,7 +842,6 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                                     ],
                                   ),
                                   const SizedBox(height: 10),
-                                  // Separate One-Tap Copy Chips for Number & Amount!
                                   Wrap(
                                     spacing: 8,
                                     runSpacing: 6,
@@ -730,7 +859,6 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                                       ),
                                     ],
                                   ),
-                                  // FULL DISCOUNT BREAKDOWN FOR OFFER, SHOP & RECHARGE!
                                   if (discMinor > 0 || memDiscMinor > 0 || coinReward > 0) ...[
                                     const SizedBox(height: 8),
                                     Container(
@@ -753,11 +881,22 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                                   Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Expanded(child: Text('${o['trnx_note'] ?? ''} • $timeStr', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade400))),
+                                      Expanded(child: Text('${o['trnx_note'] ?? ''}\n$timeStr (BD Time)', style: TextStyle(fontSize: 11.5, color: Colors.grey.shade400))),
                                       if (hasReceipt) const Icon(Icons.photo_library_rounded, size: 17, color: AdminColors.emerald),
                                     ],
                                   ),
-                                  if (!isAddBalanceType && (isPending || isProcessing)) ...[
+                                  // DIRECT ADD BALANCE APPROVE / REJECT RIGHT IN PENDING TAB!
+                                  if (isAddBalanceReq && isPending) ...[
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: AdminColors.emerald, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.verified_rounded, size: 16), onPressed: () => _approveAddBalanceDialog(o), label: const Text('Approve (PIN)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)))),
+                                        const SizedBox(width: 8),
+                                        Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.cancel_outlined, size: 16), onPressed: () => _rejectAddBalanceDialog(o), label: const Text('Reject', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)))),
+                                      ],
+                                    ),
+                                  ],
+                                  if (!isNonEditableType && (isPending || isProcessing)) ...[
                                     const SizedBox(height: 10),
                                     Row(
                                       children: [
@@ -771,11 +910,11 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
                                       ],
                                     ),
                                   ],
-                                  if (!isAddBalanceType && isCancel) ...[
+                                  if (!isNonEditableType && isCancel) ...[
                                     const SizedBox(height: 8),
                                     SizedBox(width: double.infinity, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: AdminColors.emerald, side: const BorderSide(color: AdminColors.emerald), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.check_circle_rounded, size: 17), label: const Text('Edit → Success (Complete করুন)', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: () => _actionDialog(o, 'APPROVE'))),
                                   ],
-                                  if (!isAddBalanceType && isComplete) ...[
+                                  if (!isNonEditableType && isComplete) ...[
                                     const SizedBox(height: 8),
                                     SizedBox(width: double.infinity, child: OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent, side: const BorderSide(color: Colors.redAccent), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))), icon: const Icon(Icons.undo_rounded, size: 17), label: const Text('Edit → Cancel ও টাকা ফেরত দিন', style: TextStyle(fontWeight: FontWeight.w800)), onPressed: () => _actionDialog(o, 'CANCEL'))),
                                   ],
@@ -790,6 +929,6 @@ class _OrdersManagerScreenState extends State<OrdersManagerScreen> {
       ],
     );
     if (widget.embedded) return body;
-    return Scaffold(appBar: AppBar(title: Text(widget.state.t('অর্ডার ও হিস্টরি', 'Orders & History')), backgroundColor: AdminColors.navy, foregroundColor: Colors.white), body: body);
+    return Scaffold(appBar: AppBar(title: Text(widget.state.t('অর্ডার ও হিস্টরি', 'Orders & History')), flexibleSpace: Container(decoration: const BoxDecoration(gradient: AdminColors.headerGradient)), foregroundColor: Colors.white), body: body);
   }
 }

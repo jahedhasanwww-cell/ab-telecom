@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient, QueryResult, QueryResultRow, types } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 
 types.setTypeParser(20, (val: string) => parseInt(val, 10));
@@ -14,6 +15,9 @@ const RETRYABLE_PG_CODES = new Set(['40P01', '40001']);
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly pool: Pool;
   private readonly logger = new Logger(DatabaseService.name);
+  private runtimeAccessSecret = '';
+  private runtimeRefreshSecret = '';
+  private usingEnvSecret = false;
 
   constructor(private readonly config: ConfigService) {
     const connectionString = this.config.get<string>('DATABASE_URL') || '';
@@ -38,18 +42,56 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const schemaFile = path.join(process.cwd(), 'sql', 'schema.sql');
       if (fs.existsSync(schemaFile)) {
         await this.pool.query(fs.readFileSync(schemaFile, 'utf8'));
-        this.logger.log('Database v5 non-destructive schema applied.');
+        this.logger.log('Database v7 non-destructive schema applied.');
       }
+      await this.initJwtSecrets();
       await this.seedInitialData();
       await this.pool.query(
         `INSERT INTO app_settings (setting_key, value_json, updated_at)
-         VALUES ('schema_version', '{"version":"5.0.0"}'::jsonb, NOW())
-         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"5.0.0"}'::jsonb, updated_at = NOW()`,
+         VALUES ('schema_version', '{"version":"7.0.0"}'::jsonb, NOW())
+         ON CONFLICT (setting_key) DO UPDATE SET value_json = '{"version":"7.0.0"}'::jsonb, updated_at = NOW()`,
       );
-      this.logger.log('AB Telecom v5 database ready.');
+      await this.pool.query(`DELETE FROM idempotency_keys WHERE created_at < NOW() - INTERVAL '7 days'`).catch(() => undefined);
+      this.logger.log('AB Telecom v7 Security-Hardened database ready.');
     } catch (err) {
       this.logger.error('Database auto-init failed', err as any);
     }
+  }
+
+  private async initJwtSecrets() {
+    const envAccess = (this.config.get<string>('JWT_ACCESS_SECRET') || '').trim();
+    const envRefresh = (this.config.get<string>('JWT_REFRESH_SECRET') || '').trim();
+    if (envAccess.length >= 16 && envRefresh.length >= 16) {
+      this.runtimeAccessSecret = envAccess;
+      this.runtimeRefreshSecret = envRefresh;
+      this.usingEnvSecret = true;
+      return;
+    }
+    this.usingEnvSecret = false;
+    const existing = await this.pool.query(`SELECT value_json FROM app_settings WHERE setting_key = 'jwt_runtime_secrets' LIMIT 1`);
+    if (existing.rowCount > 0 && existing.rows[0].value_json?.access && existing.rows[0].value_json?.refresh) {
+      this.runtimeAccessSecret = envAccess.length >= 16 ? envAccess : String(existing.rows[0].value_json.access);
+      this.runtimeRefreshSecret = envRefresh.length >= 16 ? envRefresh : String(existing.rows[0].value_json.refresh);
+      return;
+    }
+    const genAccess = envAccess.length >= 16 ? envAccess : crypto.randomBytes(48).toString('hex');
+    const genRefresh = envRefresh.length >= 16 ? envRefresh : crypto.randomBytes(48).toString('hex');
+    await this.pool.query(
+      `INSERT INTO app_settings (setting_key, value_json, updated_at) VALUES ('jwt_runtime_secrets', $1::jsonb, NOW())
+       ON CONFLICT (setting_key) DO NOTHING`,
+      [JSON.stringify({ access: genAccess, refresh: genRefresh })],
+    );
+    const saved = await this.pool.query(`SELECT value_json FROM app_settings WHERE setting_key = 'jwt_runtime_secrets' LIMIT 1`);
+    this.runtimeAccessSecret = String(saved.rows[0]?.value_json?.access || genAccess);
+    this.runtimeRefreshSecret = String(saved.rows[0]?.value_json?.refresh || genRefresh);
+  }
+
+  getJwtSecrets(): { accessSecret: string; refreshSecret: string; usingEnvSecret: boolean } {
+    return {
+      accessSecret: this.runtimeAccessSecret || crypto.randomBytes(32).toString('hex'),
+      refreshSecret: this.runtimeRefreshSecret || crypto.randomBytes(32).toString('hex'),
+      usingEnvSecret: this.usingEnvSecret,
+    };
   }
 
   private async seedInitialData() {
@@ -102,7 +144,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
        ('notifications', '{"telegramEnabled":false,"telegramBotToken":"","telegramChatId":"","fcmEnabled":true}'::jsonb),
        ('coin_settings', '{"coinRateBdt":1.0,"minWithdrawCoins":50}'::jsonb),
        ('branding', '{"appName":"AB Telecom","logoUrl":""}'::jsonb),
-       ('app_update', '{"latestVersion":"5.0.0","userApkUrl":"","adminApkUrl":"","releaseNotes":"AB Telecom v5 Live"}'::jsonb)
+       ('app_update', '{"latestVersion":"7.0.0","userApkUrl":"","adminApkUrl":"","releaseNotes":"AB Telecom v7 Security Edition"}'::jsonb),
+       ('security_controls', '{"maintenanceMode":false,"maintenanceMessage":"সার্ভার রক্ষণাবেক্ষণের কাজ চলছে। কিছুক্ষণ পর আবার চেষ্টা করুন।","maxRechargeMinor":500000,"maxMbankingMinor":2500000,"maxTransferMinor":5000000,"dailyUserLimitMinor":10000000,"autoDailyTelegramBackup":true,"securityAlertsTelegram":true}'::jsonb)
        ON CONFLICT (setting_key) DO NOTHING`,
     );
 

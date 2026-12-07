@@ -24,9 +24,26 @@ export class AdminController {
 
   private async requireAdminPin(adminId: string, pin?: string) {
     if (!pin) throw new BadRequestException('অ্যাডমিন PIN কোড দিন');
-    const res = await this.db.query(`SELECT pin_hash FROM users WHERE id = $1`, [adminId]);
-    const ok = await bcrypt.compare(String(pin).trim(), res.rows[0]?.pin_hash || '');
-    if (!ok) throw new BadRequestException('ভুল অ্যাডমিন PIN কোড!');
+    const res = await this.db.query(`SELECT id, full_name, phone, pin_hash, pin_failed_attempts, pin_locked_until FROM users WHERE id = $1`, [adminId]);
+    const u = res.rows[0];
+    if (!u) throw new BadRequestException('Admin not found');
+    if (u.pin_locked_until && new Date(u.pin_locked_until) > new Date()) {
+      const mins = Math.max(1, Math.ceil((new Date(u.pin_locked_until).getTime() - Date.now()) / 60000));
+      throw new BadRequestException(`৫ বার ভুল অ্যাডমিন PIN দেওয়ায় ${mins} মিনিট লক আছে।`);
+    }
+    const ok = await bcrypt.compare(String(pin).trim(), u.pin_hash || '');
+    if (!ok) {
+      const tries = Number(u.pin_failed_attempts || 0) + 1;
+      const lockClause = tries >= 5 ? `, pin_locked_until = NOW() + INTERVAL '30 minutes'` : '';
+      await this.db.query(`UPDATE users SET pin_failed_attempts = $1 ${lockClause} WHERE id = $2`, [tries, u.id]);
+      if (tries >= 3) {
+        await this.notifier.sendSecurityAlert(`অ্যাডমিন PIN ভুল চেষ্টা (${tries}/৫)`, `অ্যাডমিন: ${u.full_name} (${u.phone})`);
+      }
+      throw new BadRequestException(tries >= 5 ? '৫ বার ভুল অ্যাডমিন PIN! ৩০ মিনিট লক করা হয়েছে।' : `ভুল অ্যাডমিন PIN কোড! (${tries}/৫)`);
+    }
+    if (Number(u.pin_failed_attempts || 0) > 0 || u.pin_locked_until) {
+      await this.db.query(`UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = $1`, [u.id]);
+    }
   }
 
   @Get('alerts/pending-summary')
@@ -83,6 +100,7 @@ export class AdminController {
     if (body.newPin && String(body.newPin).trim().length >= 4) { params.push(await bcrypt.hash(String(body.newPin).trim(), 10)); updates.push(`pin_hash = $${params.length}`); }
     if (updates.length === 0) throw new BadRequestException('পরিবর্তন করার জন্য নতুন ফোন, পাসওয়ার্ড বা PIN দিন');
     params.push(req.user.sub);
+    updates.push('token_version = COALESCE(token_version, 1) + 1');
     await this.db.query(`UPDATE users SET ${updates.join(', ')} WHERE id = $${params.length}`, params);
     await this.logAudit(req.user.sub, 'ADMIN_UPDATE_CREDENTIALS', 'ADMIN', req.user.sub);
     return { success: true, message: 'অ্যাডমিন লগইন তথ্য সফলভাবে আপডেট হয়েছে!' };
@@ -90,16 +108,17 @@ export class AdminController {
 
   @Get('dashboard')
   async dashboard() {
-    const [todayAddReq, todayAdminSend, todaySuccessOrd, pendingOrd, pendingAdd, usersCnt, minusStats, ledgerChk, notifCfg] = await Promise.all([
-      this.db.query(`SELECT COALESCE(SUM(amount_minor),0) AS total FROM add_balance_requests WHERE status = 'COMPLETE' AND created_at::date = CURRENT_DATE`),
-      this.db.query(`SELECT COALESCE(SUM(amount_minor),0) AS total FROM service_orders WHERE order_type = 'ADMIN_RECEIVE' AND status = 'COMPLETE' AND created_at::date = CURRENT_DATE`),
-      this.db.query(`SELECT COUNT(*)::int AS cnt, COALESCE(SUM(amount_minor),0) AS total FROM service_orders WHERE status = 'COMPLETE' AND order_type IN ('RECHARGE','MBANKING','OFFER','SHOP') AND created_at::date = CURRENT_DATE`),
+    const [todayAddReq, todayAdminSend, todaySuccessOrd, pendingOrd, pendingAdd, usersCnt, minusStats, ledgerChk, notifCfg, secCfg] = await Promise.all([
+      this.db.query(`SELECT COALESCE(SUM(amount_minor),0) AS total FROM add_balance_requests WHERE status = 'COMPLETE' AND (created_at AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date`),
+      this.db.query(`SELECT COALESCE(SUM(amount_minor),0) AS total FROM service_orders WHERE order_type = 'ADMIN_RECEIVE' AND status = 'COMPLETE' AND (created_at AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date`),
+      this.db.query(`SELECT COUNT(*)::int AS cnt, COALESCE(SUM(amount_minor),0) AS total FROM service_orders WHERE status = 'COMPLETE' AND order_type IN ('RECHARGE','MBANKING','OFFER','SHOP','MEMBERSHIP') AND (created_at AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date`),
       this.db.query(`SELECT COUNT(*)::int AS cnt FROM service_orders WHERE status IN ('PENDING','PROCESSING')`),
       this.db.query(`SELECT COUNT(*)::int AS cnt FROM add_balance_requests WHERE status = 'PENDING'`),
       this.db.query(`SELECT COUNT(*)::int AS cnt FROM users WHERE role = 'USER'`),
       this.db.query(`SELECT COUNT(*)::int AS cnt, COALESCE(SUM(ABS(balance_minor)), 0) AS due FROM accounts WHERE account_type = 'WALLET' AND balance_minor < 0`),
       this.db.query(`SELECT COALESCE(SUM(CASE WHEN direction='DEBIT' THEN amount_minor ELSE 0 END),0) AS debits, COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount_minor ELSE 0 END),0) AS credits FROM ledger_entries`),
       this.db.query(`SELECT value_json FROM app_settings WHERE setting_key = 'notifications' LIMIT 1`),
+      this.db.query(`SELECT value_json FROM app_settings WHERE setting_key = 'security_controls' LIMIT 1`),
     ]);
 
     const debits = Number(ledgerChk.rows[0].debits);
@@ -120,13 +139,15 @@ export class AdminController {
       telegramEnabled: notifCfg.rows[0]?.value_json?.telegramEnabled === true,
       dbProvider: this.db.getDbProviderInfo().provider,
       isPermanentDb: this.db.getDbProviderInfo().isPermanent,
+      usingEnvJwtSecret: this.db.getJwtSecrets().usingEnvSecret,
+      maintenanceMode: secCfg.rows[0]?.value_json?.maintenanceMode === true,
     };
   }
 
   @Get('backup/export')
   async exportBackup() {
     const [settings, services, memberships, operators, offers, products, notices, users, orders, addReqs] = await Promise.all([
-      this.db.query(`SELECT setting_key, value_json FROM app_settings`),
+      this.db.query(`SELECT setting_key, value_json FROM app_settings WHERE setting_key <> 'jwt_runtime_secrets'`),
       this.db.query(`SELECT * FROM app_services ORDER BY sort_order ASC`),
       this.db.query(`SELECT * FROM membership_plans ORDER BY price_minor ASC`),
       this.db.query(`SELECT * FROM operators ORDER BY sort_order ASC`),
@@ -139,7 +160,7 @@ export class AdminController {
     ]);
     return {
       exportedAt: new Date().toISOString(),
-      version: '5.0.0',
+      version: '7.0.0',
       counts: {
         users: users.rows.filter((u) => u.role === 'USER').length,
         operators: operators.rows.length,
@@ -344,11 +365,105 @@ export class AdminController {
     });
 
     await this.logAudit(req.user.sub, 'RESTORE_BACKUP', 'SYSTEM', 'FULL', restored);
+    await this.notifier.sendSecurityAlert('ডেটাবেস ব্যাকআপ রিস্টোর করা হয়েছে', `Users: ${restored.users}, Offers: ${restored.offers}, Orders: ${restored.orders}`);
     return {
       success: true,
       restored,
       message: `রিস্টোর সফল! ইউজার: ${restored.users}, অফার: ${restored.offers}, শপ: ${restored.products}, অর্ডার: ${restored.orders}, নোটিশ: ${restored.notices}`,
     };
+  }
+
+  @Get('reports/pnl')
+  async profitAndLossReport(@Query('from') from?: string, @Query('to') to?: string) {
+    const oConds = [`status = 'COMPLETE'`];
+    const oParams: any[] = [];
+    if (from) { oParams.push(from); oConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${oParams.length}::date`); }
+    if (to) { oParams.push(to); oConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${oParams.length}::date`); }
+
+    const aConds = [`status = 'COMPLETE'`];
+    const aParams: any[] = [];
+    if (from) { aParams.push(from); aConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${aParams.length}::date`); }
+    if (to) { aParams.push(to); aConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${aParams.length}::date`); }
+
+    const cConds = [`status = 'CANCEL'`];
+    const cParams: any[] = [];
+    if (from) { cParams.push(from); cConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${cParams.length}::date`); }
+    if (to) { cParams.push(to); cConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${cParams.length}::date`); }
+
+    const [byType, addInflow, cancelledRes, escrowRes, dueRes] = await Promise.all([
+      this.db.query(
+        `SELECT order_type,
+                COUNT(*)::int AS count,
+                COALESCE(SUM(amount_minor), 0) AS gross_minor,
+                COALESCE(SUM(discount_minor), 0) AS offer_disc_minor,
+                COALESCE(SUM(member_discount_minor), 0) AS member_disc_minor,
+                COALESCE(SUM(commission_minor), 0) AS commission_minor,
+                COALESCE(SUM(cost_minor), 0) AS net_paid_minor,
+                COALESCE(SUM(coin_reward), 0) AS coins_given
+         FROM service_orders
+         WHERE ${oConds.join(' AND ')}
+           AND order_type IN ('RECHARGE','MBANKING','OFFER','SHOP','MEMBERSHIP')
+         GROUP BY order_type ORDER BY gross_minor DESC`,
+        oParams,
+      ),
+      this.db.query(
+        `SELECT COALESCE(SUM(amount_minor), 0) AS req_total FROM add_balance_requests WHERE ${aConds.join(' AND ')}`,
+        aParams,
+      ),
+      this.db.query(
+        `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(cost_minor), 0) AS refunded_minor FROM service_orders WHERE ${cConds.join(' AND ')}`,
+        cParams,
+      ),
+      this.db.query(`SELECT COALESCE(balance_minor, 0) AS bal FROM accounts WHERE account_code = 'SYS_ESCROW' LIMIT 1`),
+      this.db.query(`SELECT COALESCE(SUM(ABS(balance_minor)), 0) AS due FROM accounts WHERE account_type = 'WALLET' AND balance_minor < 0`),
+    ]);
+
+    const adminSendRes = await this.db.query(
+      `SELECT COALESCE(SUM(amount_minor), 0) AS total FROM service_orders WHERE order_type = 'ADMIN_RECEIVE' AND ${oConds.join(' AND ')}`,
+      oParams,
+    );
+
+    let totalGrossMinor = 0;
+    let totalDiscountsMinor = 0;
+    let totalNetPaidMinor = 0;
+    let totalOrdersCount = 0;
+    let totalCoinsGiven = 0;
+    for (const row of byType.rows) {
+      totalOrdersCount += Number(row.count || 0);
+      totalGrossMinor += Number(row.gross_minor || 0);
+      totalDiscountsMinor += Number(row.offer_disc_minor || 0) + Number(row.member_disc_minor || 0);
+      totalNetPaidMinor += Number(row.net_paid_minor || 0);
+      totalCoinsGiven += Number(row.coins_given || 0);
+    }
+
+    return {
+      totalOrdersCount,
+      totalGrossMinor,
+      totalDiscountsMinor,
+      totalNetPaidMinor,
+      totalCoinsGiven,
+      totalBalanceInflowMinor: Number(addInflow.rows[0]?.req_total || 0) + Number(adminSendRes.rows[0]?.total || 0),
+      cancelledCount: Number(cancelledRes.rows[0]?.cnt || 0),
+      cancelledRefundedMinor: Number(cancelledRes.rows[0]?.refunded_minor || 0),
+      pendingEscrowMinor: Number(escrowRes.rows[0]?.bal || 0),
+      totalMinusDueMinor: Number(dueRes.rows[0]?.due || 0),
+      breakdown: byType.rows,
+    };
+  }
+
+  @Post('backup/send-telegram')
+  async sendBackupToTelegramNow(@Req() req: any) {
+    const snap = await this.exportBackup();
+    const dhakaDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+    const caption = `💾 AB Telecom Manual Backup (${dhakaDate})\n👥 Users: ${snap.counts.users} | 🏷️ Offers: ${snap.counts.offers} | 🛍️ Shop: ${snap.counts.products} | 🧾 Orders: ${snap.counts.orders}`;
+    const res = await this.notifier.sendTelegramBackupDocument(
+      `ab_telecom_backup_${dhakaDate}.json`,
+      JSON.stringify(snap),
+      caption,
+    );
+    if (!res.ok) throw new BadRequestException(res.error || 'Telegram-এ ব্যাকআপ পাঠানো যায়নি');
+    await this.logAudit(req.user.sub, 'TELEGRAM_BACKUP_SENT', 'SYSTEM', dhakaDate);
+    return { success: true, message: 'সম্পূর্ণ ব্যাকআপ ফাইল আপনার টেলিগ্রামে পাঠানো হয়েছে ✅' };
   }
 
   @Get('services')
@@ -482,18 +597,21 @@ export class AdminController {
 
   @Get('orders')
   async listOrders(@Query('status') status?: string, @Query('type') type?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    if (type === 'BALANCE_ADD') {
+    const stUpper = (status || 'ALL').toUpperCase();
+    const tpUpper = (type || 'ALL').toUpperCase();
+
+    if (tpUpper === 'BALANCE_ADD') {
       const aConds: string[] = ['1=1'];
       const aParams: any[] = [];
-      if (status && status !== 'ALL') { aParams.push(status); aConds.push(`r.status = $${aParams.length}`); }
-      if (from) { aParams.push(from); aConds.push(`r.created_at::date >= $${aParams.length}::date`); }
-      if (to) { aParams.push(to); aConds.push(`r.created_at::date <= $${aParams.length}::date`); }
+      if (stUpper !== 'ALL') { aParams.push(stUpper); aConds.push(`r.status = $${aParams.length}`); }
+      if (from) { aParams.push(from); aConds.push(`(r.created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${aParams.length}::date`); }
+      if (to) { aParams.push(to); aConds.push(`(r.created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${aParams.length}::date`); }
 
       const sConds: string[] = [`o.order_type = 'ADMIN_RECEIVE'`];
       const sParams: any[] = [];
-      if (status && status !== 'ALL') { sParams.push(status); sConds.push(`o.status = $${sParams.length}`); }
-      if (from) { sParams.push(from); sConds.push(`o.created_at::date >= $${sParams.length}::date`); }
-      if (to) { sParams.push(to); sConds.push(`o.created_at::date <= $${sParams.length}::date`); }
+      if (stUpper !== 'ALL') { sParams.push(stUpper); sConds.push(`o.status = $${sParams.length}`); }
+      if (from) { sParams.push(from); sConds.push(`(o.created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${sParams.length}::date`); }
+      if (to) { sParams.push(to); sConds.push(`(o.created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${sParams.length}::date`); }
 
       const [addsRes, sendsRes] = await Promise.all([
         this.db.query(
@@ -501,13 +619,14 @@ export class AdminController {
                   r.amount_minor, 0 AS discount_minor, 0 AS member_discount_minor, 0 AS commission_minor,
                   r.amount_minor AS cost_minor, 0 AS coin_reward, r.status,
                   COALESCE(NULLIF(r.admin_note,''), 'TrxID: ' || r.trx_id) AS trnx_note, '' AS receipt_image,
-                  r.created_at, u.full_name AS user_name, u.phone AS user_phone
+                  jsonb_build_object('trxId', r.trx_id) AS meta_json,
+                  r.created_at, u.full_name AS user_name, u.phone AS user_phone, u.membership_level AS user_membership
            FROM add_balance_requests r JOIN users u ON u.id = r.user_id
            WHERE ${aConds.join(' AND ')} ORDER BY r.created_at DESC LIMIT 120`,
           aParams,
         ),
         this.db.query(
-          `SELECT o.*, u.full_name AS user_name, u.phone AS user_phone
+          `SELECT o.*, u.full_name AS user_name, u.phone AS user_phone, u.membership_level AS user_membership
            FROM service_orders o JOIN users u ON u.id = o.user_id
            WHERE ${sConds.join(' AND ')} ORDER BY o.created_at DESC LIMIT 120`,
           sParams,
@@ -519,17 +638,51 @@ export class AdminController {
 
     const conds: string[] = ['1=1'];
     const params: any[] = [];
-    if (status && status !== 'ALL') { params.push(status); conds.push(`o.status = $${params.length}`); }
-    if (type && type !== 'ALL') { params.push(type); conds.push(`o.order_type = $${params.length}`); }
-    if (from) { params.push(from); conds.push(`o.created_at::date >= $${params.length}::date`); }
-    if (to) { params.push(to); conds.push(`o.created_at::date <= $${params.length}::date`); }
-    const res = await this.db.query(
+    if (stUpper === 'PENDING') {
+      // Unified Pending queue: show both PENDING and PROCESSING orders so badge matches list 100%
+      conds.push(`o.status IN ('PENDING', 'PROCESSING')`);
+    } else if (stUpper !== 'ALL') {
+      params.push(stUpper);
+      conds.push(`o.status = $${params.length}`);
+    }
+    if (tpUpper !== 'ALL') {
+      params.push(tpUpper);
+      conds.push(`o.order_type = $${params.length}`);
+    }
+    if (from) { params.push(from); conds.push(`(o.created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${params.length}::date`); }
+    if (to) { params.push(to); conds.push(`(o.created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${params.length}::date`); }
+
+    const ordersRes = await this.db.query(
       `SELECT o.*, u.full_name AS user_name, u.phone AS user_phone, u.membership_level AS user_membership
        FROM service_orders o JOIN users u ON u.id = o.user_id
        WHERE ${conds.join(' AND ')} ORDER BY o.created_at DESC LIMIT 200`,
       params,
     );
-    return { orders: res.rows };
+
+    // When viewing ALL types in PENDING or ALL status, ALSO include Add Balance Requests so nothing is ever hidden!
+    if (tpUpper === 'ALL' && (stUpper === 'PENDING' || stUpper === 'ALL')) {
+      const aConds: string[] = ['1=1'];
+      const aParams: any[] = [];
+      if (stUpper === 'PENDING') { aConds.push(`r.status = 'PENDING'`); }
+      if (from) { aParams.push(from); aConds.push(`(r.created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${aParams.length}::date`); }
+      if (to) { aParams.push(to); aConds.push(`(r.created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${aParams.length}::date`); }
+
+      const addsRes = await this.db.query(
+        `SELECT r.id, 0 AS order_no, 'ADD_BALANCE' AS order_type, r.gateway AS provider, r.sender_number AS target_phone,
+                r.amount_minor, 0 AS discount_minor, 0 AS member_discount_minor, 0 AS commission_minor,
+                r.amount_minor AS cost_minor, 0 AS coin_reward, r.status,
+                COALESCE(NULLIF(r.admin_note,''), 'TrxID: ' || r.trx_id) AS trnx_note, '' AS receipt_image,
+                jsonb_build_object('trxId', r.trx_id) AS meta_json,
+                r.created_at, u.full_name AS user_name, u.phone AS user_phone, u.membership_level AS user_membership
+         FROM add_balance_requests r JOIN users u ON u.id = r.user_id
+         WHERE ${aConds.join(' AND ')} ORDER BY r.created_at DESC LIMIT 100`,
+        aParams,
+      );
+      const merged = [...ordersRes.rows, ...addsRes.rows].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return { orders: merged };
+    }
+
+    return { orders: ordersRes.rows };
   }
 
   @Post('orders/:id/processing')
@@ -651,8 +804,8 @@ export class AdminController {
     const conds: string[] = ['1=1'];
     const params: any[] = [];
     if (status && status !== 'ALL') { params.push(status); conds.push(`r.status = $${params.length}`); }
-    if (from) { params.push(from); conds.push(`r.created_at::date >= $${params.length}::date`); }
-    if (to) { params.push(to); conds.push(`r.created_at::date <= $${params.length}::date`); }
+    if (from) { params.push(from); conds.push(`(r.created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${params.length}::date`); }
+    if (to) { params.push(to); conds.push(`(r.created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${params.length}::date`); }
     const res = await this.db.query(`SELECT r.*, u.full_name AS user_name, u.phone AS user_phone FROM add_balance_requests r JOIN users u ON u.id = r.user_id WHERE ${conds.join(' AND ')} ORDER BY r.created_at DESC LIMIT 150`, params);
     return { requests: res.rows };
   }
@@ -661,8 +814,8 @@ export class AdminController {
   async listAdminBalanceSends(@Query('from') from?: string, @Query('to') to?: string) {
     const conds = [`o.order_type = 'ADMIN_RECEIVE'`];
     const params: any[] = [];
-    if (from) { params.push(from); conds.push(`o.created_at::date >= $${params.length}::date`); }
-    if (to) { params.push(to); conds.push(`o.created_at::date <= $${params.length}::date`); }
+    if (from) { params.push(from); conds.push(`(o.created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${params.length}::date`); }
+    if (to) { params.push(to); conds.push(`(o.created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${params.length}::date`); }
     const res = await this.db.query(`SELECT o.id, o.order_no, o.target_phone, o.amount_minor, o.trnx_note, o.created_at, u.full_name AS user_name, u.phone AS user_phone FROM service_orders o JOIN users u ON u.id = o.user_id WHERE ${conds.join(' AND ')} ORDER BY o.created_at DESC LIMIT 150`, params);
     return { sends: res.rows };
   }
@@ -763,7 +916,7 @@ export class AdminController {
 
   @Get('settings')
   async getSettings() {
-    const res = await this.db.query(`SELECT setting_key, value_json FROM app_settings`);
+    const res = await this.db.query(`SELECT setting_key, value_json FROM app_settings WHERE setting_key <> 'jwt_runtime_secrets'`);
     const out: Record<string, any> = {};
     for (const r of res.rows) out[r.setting_key] = r.value_json;
     return out;
@@ -773,6 +926,9 @@ export class AdminController {
   async updateSetting(@Req() req: any, @Param('key') key: string, @Body() body: any) {
     await this.db.query(`INSERT INTO app_settings (setting_key, value_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (setting_key) DO UPDATE SET value_json = $2::jsonb, updated_at = NOW()`, [key, JSON.stringify(body)]);
     await this.logAudit(req.user.sub, 'UPDATE_SETTING', 'SETTING', key, { key });
+    if (key === 'security_controls' && typeof body.maintenanceMode === 'boolean') {
+      await this.notifier.sendSecurityAlert(body.maintenanceMode ? 'Maintenance Mode চালু করা হয়েছে' : 'Maintenance Mode বন্ধ করা হয়েছে', body.maintenanceMessage || '');
+    }
     return { success: true };
   }
 
@@ -803,8 +959,8 @@ export class AdminController {
     const aConds = ['user_id = $1'];
     const oParams: any[] = [id];
     const aParams: any[] = [id];
-    if (from) { oParams.push(from); oConds.push(`created_at::date >= $${oParams.length}::date`); aParams.push(from); aConds.push(`created_at::date >= $${aParams.length}::date`); }
-    if (to) { oParams.push(to); oConds.push(`created_at::date <= $${oParams.length}::date`); aParams.push(to); aConds.push(`created_at::date <= $${aParams.length}::date`); }
+    if (from) { oParams.push(from); oConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${oParams.length}::date`); aParams.push(from); aConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date >= $${aParams.length}::date`); }
+    if (to) { oParams.push(to); oConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${oParams.length}::date`); aParams.push(to); aConds.push(`(created_at AT TIME ZONE 'Asia/Dhaka')::date <= $${aParams.length}::date`); }
 
     const [ordersRes, addsRes] = await Promise.all([
       this.db.query(`SELECT id, order_no, order_type, provider, target_phone, amount_minor, discount_minor, member_discount_minor, commission_minor, cost_minor, coin_reward, status, trnx_note, created_at FROM service_orders WHERE ${oConds.join(' AND ')} ORDER BY created_at DESC LIMIT 200`, oParams),
@@ -855,13 +1011,14 @@ export class AdminController {
     if (chkAdmin.rows[0]?.role === 'ADMIN' && body.isActive === false) {
       throw new BadRequestException('অ্যাডমিন অ্যাকাউন্ট সাসপেন্ড করা যাবে না');
     }
-    if (body.unlock) await this.db.query(`UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1`, [id]);
+    if (body.unlock) await this.db.query(`UPDATE users SET failed_attempts = 0, locked_until = NULL, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = $1`, [id]);
+    if (body.isActive === false) await this.db.query(`UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = $1`, [id]);
     if (body.resetDeviceLock) await this.db.query(`UPDATE users SET device_lock = FALSE, bound_device_id = NULL WHERE id = $1`, [id]);
     if (body.newPassword && String(body.newPassword).length >= 6) {
-      await this.db.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [await bcrypt.hash(String(body.newPassword), 10), id]);
+      await this.db.query(`UPDATE users SET password_hash = $1, token_version = COALESCE(token_version, 1) + 1 WHERE id = $2`, [await bcrypt.hash(String(body.newPassword), 10), id]);
     }
     if (body.newPin && String(body.newPin).trim().length >= 4) {
-      await this.db.query(`UPDATE users SET pin_hash = $1 WHERE id = $2`, [await bcrypt.hash(String(body.newPin).trim(), 10), id]);
+      await this.db.query(`UPDATE users SET pin_hash = $1, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = $2`, [await bcrypt.hash(String(body.newPin).trim(), 10), id]);
     }
     if (body.phone && String(body.phone).trim().length >= 10) {
       const newPhone = String(body.phone).trim();

@@ -18,6 +18,7 @@ perms = [
     'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     'android.permission.CAMERA',
     'android.permission.REQUEST_INSTALL_PACKAGES',
+    'android.permission.USE_BIOMETRIC',
 ]
 ins_perms = ''.join(f'    <uses-permission android:name="{pm}"/>\n' for pm in perms if pm not in s)
 if ins_perms:

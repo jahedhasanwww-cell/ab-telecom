@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api_service.dart';
 import '../core/app_state.dart';
+import '../widgets/request_animation_dialog.dart';
 
 class RechargeFlowScreen extends StatefulWidget {
   final ApiService api;
@@ -48,29 +49,35 @@ class _RechargeFlowScreenState extends State<RechargeFlowScreen> {
   double get _cost => (_amount - _commission).clamp(0, double.infinity);
 
   Future<void> _confirmSubmit() async {
+    if (_loading) return;
     if (_pinCtrl.text.trim().length < 4) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক PIN কোড দিন', 'Enter valid PIN'))));
       return;
     }
     setState(() => _loading = true);
-    try {
-      final order = await widget.api.submitRecharge(
+    final order = await executeAnimatedRequest(
+      context: context,
+      api: widget.api,
+      state: widget.state,
+      title: widget.state.t('মোবাইল রিচার্জ রিকোয়েস্ট', 'Mobile Recharge'),
+      subtitle: '$_operator • ${_phoneCtrl.text.trim()} • ৳${_amount.toStringAsFixed(0)}',
+      accentColor: AppColors.primaryBlue,
+      action: () => widget.api.submitRecharge(
         operatorName: _operator,
         targetPhone: _phoneCtrl.text.trim(),
         amountMinor: (_amount * 100).round(),
         pin: _pinCtrl.text.trim(),
-      );
-      widget.onSuccessRefresh();
+      ),
+    );
+    if (mounted) {
       setState(() {
-        _receipt = order;
-        _step = 2;
+        _loading = false;
+        if (order != null) {
+          widget.onSuccessRefresh();
+          _receipt = order;
+          _step = 2;
+        }
       });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -365,28 +372,36 @@ class _MbankingFlowScreenState extends State<MbankingFlowScreen> {
   Color get _brandColor => _provider == 'bKash' ? AppColors.bkashPink : AppColors.nagadOrange;
 
   Future<void> _submit() async {
+    if (_loading) return;
     if (_pinCtrl.text.trim().length < 4) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.state.t('সঠিক PIN দিন', 'Enter valid PIN'))));
       return;
     }
     setState(() => _loading = true);
-    try {
-      final order = await widget.api.submitMbanking(
+    final order = await executeAnimatedRequest(
+      context: context,
+      api: widget.api,
+      state: widget.state,
+      title: '$_provider • $_mode',
+      subtitle: '${_phoneCtrl.text.trim()} • ৳${_amount.toStringAsFixed(0)}',
+      accentColor: _brandColor,
+      action: () => widget.api.submitMbanking(
         provider: _provider,
         targetPhone: _phoneCtrl.text.trim(),
         amountMinor: (_amount * 100).round(),
         transferMode: _mode,
         pin: _pinCtrl.text.trim(),
-      );
-      widget.onSuccessRefresh();
+      ),
+    );
+    if (mounted) {
       setState(() {
-        _receipt = order;
-        _step = 2;
+        _loading = false;
+        if (order != null) {
+          widget.onSuccessRefresh();
+          _receipt = order;
+          _step = 2;
+        }
       });
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.api.extractError(e)), backgroundColor: Colors.red));
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
